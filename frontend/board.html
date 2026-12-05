@@ -2141,7 +2141,7 @@ function WhiteboardApp() {
       var current = api.getSceneElements();
       var merged = restoreElementsSafe(current.concat(res.body.elements || []));
       api.updateScene({ elements: merged });
-      flash(t("toast.templateInserted", { name: tpl.name, count: res.body.count }));
+      flash(t("toast.templateInserted", { name: pickMsg(tpl, "name") || tpl.name, count: res.body.count }));
     });
   }, [flash]);
 

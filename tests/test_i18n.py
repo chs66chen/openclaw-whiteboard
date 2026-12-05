@@ -838,3 +838,140 @@ def test_the_template_prefix_is_part_of_the_mapping_contract():
         assert not any("\u4e00" <= char <= "\u9fff" for char in translated), (
             "the English text of %r must not contain Chinese" % value
         )
+
+
+# ---------------------------------------------------------------------------
+# The Markdown block is user content, not a template default
+#
+# The Markdown block of the template library (templates.markdown_to_elements)
+# writes the text the user typed into the scene.  Its element ids start with
+# "tpl_md_", so a naive prefix test classified those elements as template
+# elements: the English deliverable translated the user's own words ("開始"
+# became "Start") and a Markdown heading could be mistaken for the title of a
+# template section.  These tests lock the exclusion down.
+# ---------------------------------------------------------------------------
+def test_the_markdown_block_is_not_a_template_element():
+    """The Markdown block carries user content, so it is never a template."""
+    builder = _build_canvas_module()
+    assert builder.MARKDOWN_ID_PREFIX == "tpl_md_"
+    assert builder.is_template_element("tpl_md_h_1_2") is False
+    assert builder.is_template_element("tpl_md_p_1_2") is False
+    assert builder.is_template_element("tpl_md_li_1_2") is False
+    assert builder.is_template_element("tpl_md_todo_1_2") is False
+    assert builder.is_template_element("tpl_md_code_1_2") is False
+    # The other template elements stay template elements.
+    assert builder.is_template_element("tpl_swot_sec_1") is True
+
+
+def test_the_markdown_block_text_is_never_translated():
+    """The text the user typed stays verbatim, even when it looks like a
+    template default."""
+    builder = _build_canvas_module()
+    english = builder.STRINGS["en"]
+    for text in ("開始", "卡片 1", "步驟 2", "優勢", "點擊寫入第 1 點"):
+        assert builder.localize_template_text(text, english, "tpl_md_p_1_2") == text, (
+            "the Markdown block must not be translated: %r" % text
+        )
+
+
+def test_a_markdown_heading_is_not_mistaken_for_a_section_title():
+    """A Markdown heading must never become the title of a template section.
+
+    The section title is recovered from the first free text element inside the
+    frame.  When the user inserted the Markdown block before the template, the
+    Markdown heading came first and won, so the English deliverable showed a
+    Chinese section title.
+    """
+    builder = _build_canvas_module()
+    english = builder.STRINGS["en"]
+    section = {"id": "tpl_swot_sec_1", "title": "未命名分區", "bounds": [0, 0, 520, 380]}
+    elements = [
+        {"id": "tpl_md_h_1_2", "type": "text", "x": 10, "y": 10, "text": "使用者自訂標題"},
+        {"id": "tpl_swot_ttl_1_3", "type": "text", "x": 24, "y": 16, "text": "優勢"},
+    ]
+    recovered = builder.scan_template_section_title(section, elements)
+    assert recovered == "優勢", (
+        "the Markdown heading must not be recovered as the section title"
+    )
+    assert builder.section_title(section, elements, english, "en") == "Strengths"
+
+
+def test_the_english_deliverable_keeps_the_markdown_text_verbatim(tmp_path):
+    """The end to end check: the English deliverable keeps the text of the
+    Markdown block verbatim and translates the template defaults."""
+    import json
+    import subprocess
+
+    from scripts import wb_board  # noqa: E402
+
+    markdown = templates.markdown_to_elements("# 使用者標題\n卡片 1", 10, 10, 300)
+    swot = templates.build_template("swot", 0, 0)
+    state = {"revision": 1, "elements": markdown + swot}
+    topo = wb_board.rebuild_topology(state, [])
+    state_path = tmp_path / "board_state.json"
+    topo_path = tmp_path / "board_topology.json"
+    out_path = tmp_path / "out_en.html"
+    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    topo_path.write_text(json.dumps(topo, ensure_ascii=False), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_build_canvas.py"),
+         "--topology", str(topo_path), "--state", str(state_path),
+         "--lang", "en", "--out", str(out_path)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    html = out_path.read_text(encoding="utf-8")
+    assert "使用者標題" in html, "the text of the user must stay verbatim"
+    assert "Card 1" not in html, "the text of the user must not be translated"
+    assert "Strengths" in html, "the template default must be translated"
+    assert 'lang="en"' in html
+
+
+def test_the_template_toast_uses_the_english_twin():
+    """The toast of a template insertion must not show the Chinese name."""
+    html = _board_html()
+    match = re.search(
+        r"flash\(t\(\"toast\.templateInserted\".*?\}\)\)", html, re.S)
+    assert match, "the template insertion toast must exist"
+    call = match.group(0)
+    assert "pickMsg(" in call, (
+        "the template insertion toast must pick the English twin of the name"
+    )
+
+
+def test_the_english_twins_of_the_backend_never_contain_chinese():
+    """Every English twin of server.py must be free of Chinese.
+
+    The frontend renders the twin with pickMsg(), so a Chinese twin would put
+    Chinese into the English interface.  The check reads the AST, so it also
+    covers the values that are built with a format or an f-string.
+    """
+    def literal_parts(node) -> list:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value]
+        if isinstance(node, ast.JoinedStr):
+            return [value.value for value in node.values
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str)]
+        if isinstance(node, ast.BinOp):
+            return literal_parts(node.left) + literal_parts(node.right)
+        return []
+
+    tree = ast.parse(_server_source())
+    offenders = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if name in ("_bilingual_detail", "BilingualDetail") and len(node.args) >= 3:
+                for part in literal_parts(node.args[2]):
+                    if any("\u4e00" <= char <= "\u9fff" for char in part):
+                        offenders.append((node.lineno, part))
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value in ("error_en", "detail_en"):
+                    for part in literal_parts(value):
+                        if any("\u4e00" <= char <= "\u9fff" for char in part):
+                            offenders.append((node.lineno, part))
+    assert not offenders, (
+        "the English twins of server.py must not contain Chinese: %r" % offenders
+    )

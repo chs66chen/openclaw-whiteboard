@@ -14,10 +14,16 @@ from pathlib import Path
 # of the template elements, so the expected names depend on the language of
 # the build.  The mapping is shared with the builder (single source of truth).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from wb_build_canvas import STRINGS, localize_template_text  # noqa: E402
+from wb_build_canvas import (  # noqa: E402
+    STRINGS,
+    is_template_element,
+    localize_template_text,
+)
 
 DATA = Path(Path(__file__).resolve().parent.parent) / "data"
 HTML = DATA / "canvas_output.html"
+# The Han ideographs: a raw string, so the source carries no Chinese.
+CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]")
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
         "meta", "param", "source", "track", "wbr"}
 
@@ -40,6 +46,11 @@ class Checker(HTMLParser):
         self.fieldsets = 0
         self.labels = 0
         self.inputs = 0
+        # The chapter headings of the deliverable (one per section, per flow
+        # chain and one for the loose nodes).
+        self.chapter_titles = {}
+        self._chapter_key = None
+        self._in_chapter_title = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -69,12 +80,23 @@ class Checker(HTMLParser):
             self.labels += 1
         if tag == "input":
             self.inputs += 1
+        if tag == "section" and a.get("class") == "chapter":
+            self._chapter_key = a.get("data-chapter-key") or ""
+        if tag == "h2" and (a.get("id") or "").startswith("chapter-"):
+            self._in_chapter_title = True
         if tag not in VOID:
             self.stack.append(tag)
+
+    def handle_data(self, data):
+        if self._in_chapter_title and data.strip():
+            self.chapter_titles[self._chapter_key or ""] = data.strip()
+            self._in_chapter_title = False
 
     def handle_endtag(self, tag):
         if tag in VOID:
             return
+        if tag == "h2":
+            self._in_chapter_title = False
         if not self.stack:
             self.errors.append("多餘結束標籤 </%s> (unexpected closing tag)" % tag)
             return
@@ -172,5 +194,42 @@ for section in topo.get("sections", []):
         if title else title
     )
 print("section_titles_in_html:", [t for t in sec_titles if t and t in html_text])
+
+# Every section that holds at least one node must have a chapter in the
+# deliverable, and the heading of that chapter must not be empty. The title of
+# a template section is a default text of the template library, so the English
+# build has to show the English one (a Chinese heading would mean that a
+# Chinese default text leaked into the English deliverable).
+def _nodes_in_section(section):
+    x, y, w, h = section.get("bounds", [0, 0, 0, 0])
+    for node in topo.get("nodes", []):
+        nx, ny = node.get("x", 0), node.get("y", 0)
+        if x <= nx <= x + w and y <= ny <= y + h:
+            return True
+    return False
+
+
+missing_chapters = []
+empty_chapters = []
+chinese_template_titles = []
+for section in topo.get("sections", []):
+    key = section.get("id") or ""
+    if not key or not _nodes_in_section(section):
+        continue
+    title = c.chapter_titles.get(key)
+    if title is None:
+        missing_chapters.append(key)
+        continue
+    if not title.strip():
+        empty_chapters.append(key)
+        continue
+    if lang_key == "en" and is_template_element(key) \
+            and CJK_PATTERN.search(title):
+        chinese_template_titles.append((key, title))
+print("missing_chapters:", missing_chapters)
+print("empty_chapter_titles:", empty_chapters)
+print("chinese_template_chapter_titles:", chinese_template_titles)
 print("revision_in_html:", ("revision %s" % topo.get("revision")) in html_text or str(topo.get("revision")) in html_text)
-print("ok:", not c.stack and not c.errors and not missing and not leftover and not missing_names)
+print("ok:", not c.stack and not c.errors and not missing and not leftover
+      and not missing_names and not missing_chapters and not empty_chapters
+      and not chinese_template_titles)

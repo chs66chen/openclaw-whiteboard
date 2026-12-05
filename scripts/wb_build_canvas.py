@@ -197,6 +197,13 @@ def is_unnamed_title(text: str) -> bool:
 # never touched.
 TEMPLATE_ID_PREFIX = "tpl_"
 
+# The Markdown block of the template library (templates.markdown_to_elements)
+# carries the text the user wrote, so its elements must never be treated as
+# the untouched default texts of a template.  The ids of those elements start
+# with this prefix (they keep the historical "tpl_md_" spelling so that the
+# existing board_state.json files stay compatible).
+MARKDOWN_ID_PREFIX = "tpl_md_"
+
 TEMPLATE_DEFAULT_TEXT_EN = {
     # SWOT
     "優勢": "Strengths",
@@ -250,8 +257,16 @@ TEMPLATE_DEFAULT_PATTERNS = tuple(
 
 
 def is_template_element(element_id: str) -> bool:
-    """Whether the element was created by the template library."""
-    return bool(element_id) and element_id.startswith(TEMPLATE_ID_PREFIX)
+    """Whether the element was created by the template library.
+
+    The Markdown block is excluded: it holds the text the user wrote, so it is
+    never translated and its headings are never mistaken for a section title.
+    """
+    if not element_id:
+        return False
+    if element_id.startswith(MARKDOWN_ID_PREFIX):
+        return False
+    return element_id.startswith(TEMPLATE_ID_PREFIX)
 
 
 def localize_template_text(text: str, t: dict, element_id: str) -> str:
