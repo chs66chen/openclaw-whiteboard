@@ -10,6 +10,12 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
+# The display layer of the deliverable translates the untouched default texts
+# of the template elements, so the expected names depend on the language of
+# the build.  The mapping is shared with the builder (single source of truth).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from wb_build_canvas import STRINGS, localize_template_text  # noqa: E402
+
 DATA = Path(Path(__file__).resolve().parent.parent) / "data"
 HTML = DATA / "canvas_output.html"
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
@@ -151,12 +157,20 @@ leftover = re.findall(r"\{\{[^}]*\}\}", html_text)
 print("unresolved_placeholders:", sorted(set(leftover))[:5])
 
 names = []
+strings = STRINGS[lang_key]
 for node in topo.get("nodes", []):
     _t = (node.get("text") or "").strip()
-    names.append(_t.splitlines()[0].strip() if _t else unnamed_node)
+    _title = _t.splitlines()[0].strip() if _t else unnamed_node
+    names.append(localize_template_text(_title, strings, node.get("id") or ""))
 missing_names = [n for n in names if n and n not in html_text]
 print("missing_node_names:", missing_names)
-sec_titles = [s.get("title") for s in topo.get("sections", [])]
+sec_titles = []
+for section in topo.get("sections", []):
+    title = section.get("title") or ""
+    sec_titles.append(
+        localize_template_text(title, strings, section.get("id") or "")
+        if title else title
+    )
 print("section_titles_in_html:", [t for t in sec_titles if t and t in html_text])
 print("revision_in_html:", ("revision %s" % topo.get("revision")) in html_text or str(topo.get("revision")) in html_text)
 print("ok:", not c.stack and not c.errors and not missing and not leftover and not missing_names)
