@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""唯讀驗證：白板元素完整性 / 綁定 / 版面 / 暫存檔殘留。"""
+"""Read-only verification: element integrity, bindings, layout and leftovers."""
 import json
 from pathlib import Path
 
 DATA = Path(Path(__file__).resolve().parent.parent) / "data"
 state = json.loads((DATA / "board_state.json").read_text(encoding="utf-8"))
 els = state["elements"]
+print("=== 唯讀驗證 (read-only verification) ===")
 print("revision:", state["revision"], "updated_at:", state.get("updated_at"))
 print("total elements:", len(els))
 

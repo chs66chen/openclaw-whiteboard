@@ -1,24 +1,33 @@
 #!/usr/bin/env python3
-"""白板入口自癒檢查（systemd timer 每 10 分鐘跑一次）。
+"""Whiteboard entry self-heal check (run by a systemd timer every 10 minutes).
 
-背景：
-- 官方文件：every portal ends when the Gateway restarts
-- Gateway 是 systemd 服務（Restart=always）→ 每次重啟都清空所有 Portal
-- Control UI「入口」頁顯示的就是已開啟的 Portal → 重啟後入口消失
+Background:
+- official docs: every portal ends when the Gateway restarts
+- the Gateway is a systemd service (Restart=always) -> every restart wipes
+  all Portals
+- the Control UI "entries" page lists the open Portals -> after a restart the
+  entries are gone
 
-流程：
-1. Gateway 是否活著（/health）
-2. 掃 Gateway 持有的動態 listener，逐個探測是否為「Portal 代理」
-   → 找到就什麼都不做（零 token）
-3. 找不到 → 呼叫 /hooks/whiteboard 觸發 owner 回合，由回合呼叫 portal 工具重開
+Flow:
+1. Is the Gateway alive (/health)?
+2. Scan the dynamic listeners held by the Gateway and probe each one for being
+   a "Portal proxy" -> if one is found, do nothing at all (zero tokens).
+3. If none is found -> call /hooks/whiteboard to trigger an owner turn, and
+   let that turn call the portal tool to reopen the entry.
 
-如何分辨「Portal 代理」與其他 listener（實測踩過的坑）：
-- Gateway 主行程還會持有 Tailscale Serve 保留 port（39631）→ 不是 Portal
-- route-owner worker 會為每個 Portal 開一個 Serve port → 不能用 argv 排除
-- Gateway 自己的 /board 路由回 Control UI HTML → 不能用它探測
-- 唯一可靠：Portal 代理缺 token 時回 401；Tailscale Serve 回 403
+How to tell a "Portal proxy" from the other listeners (pitfalls measured in
+practice):
+- the main Gateway process also holds the reserved Tailscale Serve port
+  (39631) -> not a Portal
+- the route-owner worker opens one Serve port per Portal -> the argv cannot
+  be used to exclude them
+- the Gateway's own /board route returns the Control UI HTML -> it cannot be
+  used as the probe either
+- the only reliable rule: a Portal proxy answers 401 when the token is
+  missing; Tailscale Serve answers 403
 
-退出碼：0 = 入口正常或已觸發自癒；1 = 需要人介入
+Exit codes: 0 = the entry is fine or the self-heal was triggered; 1 = a human
+has to step in.
 """
 from __future__ import annotations
 
@@ -70,7 +79,7 @@ def gateway_pid() -> int:
 
 
 def gateway_dynamic_ports() -> list:
-    """Gateway 主行程在動態 port 範圍內的 listener。"""
+    """The listeners of the main Gateway process inside the dynamic port range."""
     pid = gateway_pid()
     if not pid:
         return []
@@ -96,11 +105,11 @@ def gateway_dynamic_ports() -> list:
 
 
 def is_portal_proxy(port: int) -> bool:
-    """該 port 是否為 Portal 代理（缺 token 回 401）。
+    """Whether the port is a Portal proxy (answers 401 when the token is missing).
 
-    - 401 → 是 Portal 代理（路由存在，只缺 token）
-    - 403 → 是 Tailscale Serve（不是 Portal）
-    - 404/其他 → 不是 Portal
+    - 401 -> it is a Portal proxy (the route exists, only the token is missing)
+    - 403 -> it is Tailscale Serve (not a Portal)
+    - 404/other -> not a Portal
     """
     url = "http://127.0.0.1:%d/board" % port
     try:
@@ -116,32 +125,33 @@ def is_portal_proxy(port: int) -> bool:
 def portal_alive() -> bool:
     for port in gateway_dynamic_ports():
         if is_portal_proxy(port):
-            log("偵測到 Portal 代理 listener: %d" % port)
+            log("偵測到 Portal 代理 listener (Portal proxy listener detected): %d" % port)
             return True
     return False
 
 
 def main() -> int:
     if not gateway_alive():
-        log("Gateway 未回應 → 略過（Gateway 起來後 timer 會再試）")
+        log("Gateway 未回應 → 略過（Gateway 起來後 timer 會再試） "
+            "(Gateway did not answer -> skipped, the timer retries once the Gateway is up)")
         return 0
 
     if portal_alive():
-        log("入口正常 → 不動作")
+        log("入口正常 → 不動作 (the entry is fine -> no action)")
         return 0
 
-    log("找不到 Portal 代理 → 觸發自癒")
+    log("找不到 Portal 代理 → 觸發自癒 (no Portal proxy found -> triggering the self-heal)")
     try:
         res = subprocess.run(
             [sys.executable, str(HEAL_SCRIPT)],
             capture_output=True, text=True, timeout=280)
-        log("自癒腳本 rc=%s out=%s" % (res.returncode, (res.stdout or "")[:300]))
+        log("自癒腳本 rc=%s out=%s (self-heal script)" % (res.returncode, (res.stdout or "")[:300]))
         return 0 if res.returncode == 0 else 1
     except subprocess.TimeoutExpired:
-        log("自癒腳本逾時")
+        log("自癒腳本逾時 (the self-heal script timed out)")
         return 1
     except Exception as exc:
-        log("自癒腳本異常: %s" % exc)
+        log("自癒腳本異常: %s (the self-heal script failed)" % exc)
         return 1
 
 

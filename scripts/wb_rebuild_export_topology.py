@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""從 board_state.json 重建「請求當下」的白板拓撲（忽略 isDeleted 旗標）。
+"""Rebuild the "at request time" whiteboard topology from board_state.json.
 
-用途：白板在轉成品作業進行中被清空（元素全被標記 isDeleted），但元素內容與
-座標仍完整保留於狀態檔；此腳本可還原清空前（revision 82）的語意拓撲，
-作為成品報告的輸入。不會回寫 board_state.json。
+Why: the whiteboard was wiped while the deliverable job was running (every
+element was flagged isDeleted), but the element contents and coordinates are
+still fully preserved in the state file. This script restores the semantic
+topology from before the wipe (revision 82) and uses it as the input of the
+deliverable report. It never writes back to board_state.json.
 """
 import json
 import sys
@@ -38,6 +40,7 @@ tmp = OUT.with_name(OUT.name + ".tmp")
 tmp.write_text(json.dumps(topo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 tmp.replace(OUT)
 
+print("=== 重建白板拓撲 (rebuild the whiteboard topology) ===")
 print("ELEMENTS", len(elements))
 print("NODES", len(topo["nodes"]), "SECTIONS", len(topo["sections"]), "CONNECTIONS", len(topo["connections"]))
 for n in topo["nodes"]:

@@ -3,7 +3,7 @@
 > The complete internal specification (feasibility research, work-item tracking, test
 > records) stays in the private environment; this is the public summary.
 >
-> 繁體中文版見 [DESIGN.md](DESIGN.md)。
+> **Languages:** [English](DESIGN.en.md) · [繁體中文](DESIGN.md)
 
 ## 1. Core Design Principles
 
@@ -52,6 +52,23 @@ The same element `id` is treated as the same element, so writes are upserts. Whe
   those headers itself
 - The token file is not loaded wholesale from `~/.env`, avoiding dumping every API key into an
   externally reachable HTTP service
+
+## 4.1 Bilingual Interface
+
+The user-facing surface is **Traditional Chinese by default**, with an **in-app language
+switcher** in the top bar that toggles to English:
+
+- The frontend keeps a two-dictionary catalog (`I18N["zh-TW"]`, `I18N["en"]`) and a
+  `t(key, vars)` accessor that interpolates `{name}` placeholders and falls back to the
+  Traditional Chinese entry when a key is missing from the English dictionary
+- The selected language is persisted per browser under the `wb.lang` key in `localStorage`;
+  an absent or unknown value resolves to `zh-TW`
+- Backend error responses follow the same rule: the primary field is always Traditional
+  Chinese (`detail` for HTTP errors, `error` for JSON bodies) and the English variant travels
+  alongside in `detail_en` / `error_en`. The frontend prefers the `_en` field when the active
+  language is English and falls back to the Chinese field otherwise
+- Source code, comments and API documentation are English; only user-facing strings are
+  bilingual
 
 ## 5. File Responsibilities
 

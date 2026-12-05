@@ -1,4 +1,4 @@
-"""連結預覽（SSRF 防護）、PDF 匯出與跟隨模式的回歸測試。"""
+"""Regression tests of the link preview (SSRF protection), the PDF export and the follow mode."""
 from __future__ import annotations
 
 import base64
@@ -47,7 +47,7 @@ def _client(monkeypatch, tmp_path):
     return TestClient(server.app, client=("127.0.0.1", 40000))
 
 
-# ══════════════ SSRF 防護 ══════════════
+# ================== SSRF protection ==================
 @pytest.mark.parametrize("url", [
     "http://127.0.0.1:18790/board",
     "http://localhost/",
@@ -59,7 +59,7 @@ def _client(monkeypatch, tmp_path):
     "ftp://example.com/",
 ])
 def test_internal_urls_are_blocked(url):
-    """內部／保留位址與非 http 協定一律拒絕（防 SSRF）。"""
+    """Internal / reserved addresses and non http protocols are rejected (SSRF protection)."""
     with pytest.raises(webcards.UnsafeUrl):
         webcards.validate_public_url(url)
 
@@ -102,13 +102,13 @@ def test_link_endpoint_requires_auth(monkeypatch, tmp_path):
         assert res.status_code == 401
 
 
-# ══════════════ PDF 產生器 ══════════════
+# ================== the PDF generator ==================
 def _jpeg_bytes(width: int, height: int) -> bytes:
-    """產生一張最小 JPEG（不依賴 PIL：直接組一個合法 JPEG 檔頭 + 空白資料）。
+    """Build a minimal JPEG (no PIL: a valid JPEG header + empty payload is assembled by hand).
 
-    這裡只需要能讓 pdfwriter 讀出尺寸即可；實際內容對測試無關。
+    Here it only has to let pdfwriter read the size; the real content does not matter for the test.
     """
-    # SOI + APP0 + SOF0（宣告尺寸）+ EOI
+    # SOI + APP0 + SOF0 (declares the size) + EOI
     out = bytearray(b"\xff\xd8")
     out += b"\xff\xe0" + (16).to_bytes(2, "big") + b"JFIF\x00" + b"\x01\x01\x00" + b"\x00\x01\x00\x01" + b"\x00\x00"
     sof = bytearray(b"\xff\xc0")
@@ -131,7 +131,7 @@ def test_build_pdf_is_valid_structure():
     assert pdf.startswith(b"%PDF-1.4")
     assert pdf.rstrip().endswith(b"%%EOF")
     assert b"/Type /Catalog" in pdf
-    assert b"/Count 2" in pdf, "應有兩頁"
+    assert b"/Count 2" in pdf, "it must have two pages"
     assert b"/DCTDecode" in pdf
 
 
@@ -171,7 +171,7 @@ def test_pdf_endpoint_returns_pdf(monkeypatch, tmp_path):
         assert res.content.startswith(b"%PDF")
 
 
-# ══════════════ 前端功能存在性 ══════════════
+# ================== the existence of the frontend features ==================
 def test_frontend_exposes_new_features():
     html = (PROJECT / "frontend" / "board.html").read_text(encoding="utf-8")
     for marker in [
@@ -185,4 +185,4 @@ def test_frontend_exposes_new_features():
         "peer-name",
         "pointer-events: auto",
     ]:
-        assert marker in html, f"前端缺少 {marker}"
+        assert marker in html, f"the frontend is missing {marker}"

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""建立「端到端驗收」分區框 + 3 張便利貼（測試節點A/B/C）。
+"""Create the "end-to-end acceptance" section frame + 3 sticky notes (test nodes A/B/C).
 
-規範（whiteboard-collab SKILL.md）：
-1. 先讀 board_topology.json 與 board_state.json，既有元素全部保留。
-2. 新元素一律用 elements.py 產生器建構。
-3. 寫回 board_state.json 時 revision +1，暫存檔 + os.replace() 原子寫入。
-4. 同步重建 board_topology.json（規則與 server.rebuild_topology 一致）。
+Rules (whiteboard-collab SKILL.md):
+1. Read board_topology.json and board_state.json first; every existing
+   element is preserved.
+2. New elements are always built with the elements.py generators.
+3. Writing back to board_state.json bumps the revision by 1 and uses an
+   atomic temp file + os.replace().
+4. board_topology.json is rebuilt at the same time (the rules are identical
+   to server.rebuild_topology).
 """
 from __future__ import annotations
 
@@ -35,6 +38,19 @@ TOPO_FILE = DATA / "board_topology.json"
 
 SECTION_MIN_W = 520
 SECTION_MIN_H = 360
+
+# Board content is persisted data: the stored value stays Traditional Chinese
+# (the display layer localises it through the frontend dictionary). The
+# English counterpart is documented here next to the stored value.
+E2E_SECTION_TITLE = {
+    "text": "端到端驗收",
+    "text_en": "End-to-end acceptance",
+}
+E2E_STICKY_TEXTS = {
+    "A": {"text": "測試節點A", "text_en": "Test node A"},
+    "B": {"text": "測試節點B", "text_en": "Test node B"},
+    "C": {"text": "測試節點C", "text_en": "Test node C"},
+}
 TZ = timezone(timedelta(hours=8))
 
 
@@ -133,20 +149,22 @@ def main() -> int:
     elements = normalize_elements(state.get("elements") or [])
     existing = {el.get("id") for el in elements}
 
-    # 版面：置於既有 welcome_box 右側（x + width + 120 = 580），避免重疊
+    # Layout: place the section to the right of the existing welcome_box
+    # (x + width + 120 = 580) so nothing overlaps.
     sec_x, sec_y, sec_w, sec_h = 580, 120, 600, 420
     sec_id = make_id("section", "e2e-acceptance")
     ttl_id = make_id("section_title", "e2e-acceptance")
 
-    new_elements = list(make_section(sec_id, ttl_id, sec_x, sec_y, sec_w, sec_h, "端到端驗收"))
+    new_elements = list(make_section(
+        sec_id, ttl_id, sec_x, sec_y, sec_w, sec_h, E2E_SECTION_TITLE["text"]))
 
-    # 分區內 2 欄網格排入 3 張便利貼
+    # Lay the 3 sticky notes out on a 2-column grid inside the section.
     cell_w, cell_h = 240, 130
     positions = grid_positions(sec_x + 40, sec_y + 80, 2, 2, cell_w, cell_h, 24, 24)
     specs = [
-        ("A", "測試節點A", "#fff3bf"),
-        ("B", "測試節點B", "#b2f2bb"),
-        ("C", "測試節點C", "#d0bfff"),
+        ("A", E2E_STICKY_TEXTS["A"]["text"], "#fff3bf"),
+        ("B", E2E_STICKY_TEXTS["B"]["text"], "#b2f2bb"),
+        ("C", E2E_STICKY_TEXTS["C"]["text"], "#d0bfff"),
     ]
     for (tag, content, color), (px, py) in zip(specs, positions):
         sid = make_id("sticky", "e2e-acceptance", tag)
@@ -155,9 +173,11 @@ def main() -> int:
             continue
         new_elements.extend(make_sticky(sid, tid, px, py, cell_w, cell_h, content, color=color))
 
-    # 寫入一律走 boardio：跨行程 flock + 同步更新 elements_hash。
-    # 直接改檔不會取得鎖、也不會更新 elements_hash → 被判定為「未經流程的改檔」
-    # → 對外 revision +1 → 對所有用戶端製造假衝突。
+    # Every write goes through boardio: the cross-process flock + the
+    # synchronized elements_hash update. Editing the file directly takes no
+    # lock and does not update elements_hash -> it is detected as an
+    # out-of-process edit -> the public revision jumps by 1 -> every client
+    # sees a false conflict.
     def _merge(existing_elements, _current):
         return list(existing_elements) + list(new_elements)
 
@@ -168,12 +188,14 @@ def main() -> int:
             path=STATE_FILE,
         )
     except boardio.RevisionConflict as exc:
-        print("REVISION_CONFLICT current=%s（請重新執行）" % exc.current_revision)
+        print("REVISION_CONFLICT current=%s（請重新執行 / please run again）"
+              % exc.current_revision)
         return 1
 
     topology = rebuild_topology(state, topo.get("selected_ids") or [])
     write_json_atomic(TOPO_FILE, topology)
 
+    print("=== 新增端到端驗收分區 (add the end-to-end acceptance section) ===")
     print("REVISION", state["revision"])
     print("NEW_IDS", ",".join(el["id"] for el in new_elements))
     print("TOTAL_ELEMENTS", len(state["elements"]))

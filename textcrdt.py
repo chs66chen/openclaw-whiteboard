@@ -1,32 +1,44 @@
-"""同一文字元素的「字元級」三方合併。
+"""The "character level" three way merge of the same text element.
 
-為什麼需要
-----------
-Excalidraw 的元素是「整份覆寫」語意：兩個使用者同時改同一個文字方塊時，
-元素級 LWW（updated 時間戳最後寫者勝）會讓其中一方的**整段文字**被蓋掉，
-連對方沒有動到的字也一起消失。這是「多人協作」最刺眼的缺陷。
+Why it is needed
+----------------
+The elements of Excalidraw have a "whole overwrite" semantics: when two users
+change the same text box at the same time, the element level LWW (the last
+writer wins according to the updated timestamp) makes the **whole text** of
+one of them overwritten, and even the characters that the other side did not
+touch disappear. This is the most glaring defect of the "multi user
+collaboration".
 
-本模組把「同一個文字元素的衝突」改成**字元級三方合併**：
+This module turns the conflict of "the same text element" into a
+**character level three way merge**:
 
-    base   = 客戶端修改前看到的文字（共同祖先，由客戶端提供）
-    ours   = 伺服器端目前的文字
-    theirs = 客戶端送來的文字
+    base   = the text the client had seen before it modified it (the common
+             ancestor, provided by the client)
+    ours   = the text that is currently on the server side
+    theirs = the text that the client sent
 
-- 兩邊改到不同位置 → 兩邊的修改都保留。
-- 兩邊改到同一位置 → 以 updated 時間戳決定，並回報衝突數（前端可提示）。
-- 沒有 base（舊客戶端 / AI 直接改寫）→ 退回元素級 LWW，維持既有行為。
+- The two sides changed different positions -> both modifications are kept.
+- The two sides changed the same position -> the updated timestamp decides,
+  and the number of conflicts is reported (the frontend can warn about it).
+- There is no base (an old client / a direct rewrite by the AI) -> it falls
+  back to the element level LWW, which keeps the existing behaviour.
 
-語意說明（誠實揭露）
---------------------
-這是「以伺服器為序列點（single serialization point）的三方合併」，
-不是去中心化的 op-based CRDT：所有寫入都經 boardio.write_state 的跨行程鎖，
-伺服器是唯一的合併仲裁者，因此結果具決定性、可重現。
-嚴格意義的 CRDT 還需要 op log 與無中心化合併，本專案的架構不適用。
+The semantics (an honest disclosure)
+------------------------------------
+This is a "three way merge with the server as the single serialization
+point", not a decentralised op-based CRDT: every write goes through the
+cross-process lock of boardio.write_state, the server is the only arbiter of
+the merge, and therefore the result is deterministic and reproducible.
+A CRDT in the strict sense also needs an op log and a decentralised merge,
+which does not fit the architecture of this project.
 
-前置提醒：文字元素有兩個欄位 —— `text`（實際渲染，含換行）與
-`originalText`（使用者原始內容）。Excalidraw 不會自動換行，本專案由後端
-插入換行（elements.measure_text）。因此**合併一律在 originalText 層級進行**，
-合併後再依容器寬度重算 text 與高度，避免「方塊看起來是空的」。
+An important reminder: a text element has two fields - `text` (the actual
+rendering, with the line breaks) and `originalText` (the original content of
+the user). Excalidraw does not wrap automatically, this project inserts the
+line breaks on the backend (elements.measure_text). Therefore **the merge is
+always performed on the originalText level**, and the text and the height are
+recomputed according to the width of the container after the merge, so that
+the "box looks empty" never happens.
 """
 
 from __future__ import annotations
@@ -38,13 +50,15 @@ from elements import fit_bound_text
 
 
 # --------------------------------------------------------------------------
-# 差異抽取
+# The extraction of the differences
 # --------------------------------------------------------------------------
 def _edits(base: str, other: str) -> List[Dict[str, Any]]:
-    """把 base → other 的差異轉成「編輯清單」。
+    """Turn the difference base -> other into a list of "edits".
 
-    每個編輯：{start, end, text}，代表把 base[start:end] 換成 text。
-    字元級：以字串序列做 SequenceMatcher，比 diff 預設的行級更細。
+    Every edit: {start, end, text}, which means that base[start:end] is
+    replaced with text.
+    Character level: a SequenceMatcher over the sequences of the characters,
+    which is finer than the line level of the diff default.
     """
     matcher = difflib.SequenceMatcher(None, base, other, autojunk=False)
     out: List[Dict[str, Any]] = []
@@ -56,7 +70,8 @@ def _edits(base: str, other: str) -> List[Dict[str, Any]]:
 
 
 def _overlaps(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
-    """兩個編輯的基準區間是否重疊（插入點也算重疊）。"""
+    """Whether the base intervals of two edits overlap (an insertion point
+    counts as an overlap)."""
     a_s, a_e, b_s, b_e = a["start"], a["end"], b["start"], b["end"]
     if a_s < b_e and b_s < a_e:
         return True
@@ -73,9 +88,11 @@ def _clusters(
     ours: Sequence[Dict[str, Any]],
     theirs: Sequence[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """把 ours / theirs 的編輯聚成「衝突群組」。
+    """Cluster the edits of ours / theirs into "conflict groups".
 
-    群組內同一側的編輯彼此不重疊；跨側重疊者會落在同一群組 → 視為衝突。
+    Inside a group the edits of the same side do not overlap each other; the
+    ones that overlap across the sides end up in the same group -> they are
+    treated as a conflict.
     """
     items: List[Dict[str, Any]] = []
     for e in ours:
@@ -84,9 +101,11 @@ def _clusters(
         items.append({"start": e["start"], "end": e["end"], "text": e["text"], "side": "theirs"})
     items.sort(key=lambda it: (it["start"], it["end"], it["side"]))
 
-    # 以聯集（union-find）分組：若新項目同時重��多個既有群組，
-    # 這幾個群組必須合併 —— 否則同一段基準區間會被切成兩組，
-    # 導致「兩邊改同一處」被誤判成兩段獨立修改。
+    # The grouping uses a union-find: when a new item overlaps several
+    # existing groups at the same time, those groups have to be merged -
+    # otherwise the same base interval would be split into two groups, and
+    # "both sides changed the same place" would be mistaken for two
+    # independent modifications.
     parent = list(range(len(items)))
 
     def find(i: int) -> int:
@@ -120,7 +139,8 @@ def _apply_edits(
     start: int,
     end: int,
 ) -> str:
-    """把某側的編輯套用到 base[start:end] 區間，回傳該區間的結果文字。"""
+    """Apply the edits of one side to the base[start:end] interval and return
+    the resulting text of that interval."""
     parts: List[str] = []
     cursor = start
     for edit in sorted(edits, key=lambda e: (e["start"], e["end"])):
@@ -134,7 +154,7 @@ def _apply_edits(
 
 
 # --------------------------------------------------------------------------
-# 三方合併
+# The three way merge
 # --------------------------------------------------------------------------
 def merge3(
     base: str,
@@ -143,7 +163,8 @@ def merge3(
     ours_ts: float = 0.0,
     theirs_ts: float = 0.0,
 ) -> Tuple[str, int]:
-    """字元級三方合併。回傳 (合併結果, 衝突數)。"""
+    """The character level three way merge. Returns (the merged result, the
+    number of conflicts)."""
     base = base or ""
     ours = ours or ""
     theirs = theirs or ""
@@ -188,10 +209,11 @@ def merge3(
 
 
 # --------------------------------------------------------------------------
-# 元素層級
+# The element level
 # --------------------------------------------------------------------------
 def extract_content(el: Dict[str, Any]) -> str:
-    """取出元素的「使用者原始內容」（合併的比較基準）。"""
+    """Extract the "original content of the user" of an element (the reference
+    of the comparison of the merge)."""
     if not isinstance(el, dict):
         return ""
     original = el.get("originalText")
@@ -221,9 +243,11 @@ def merge_element_text(
     base: Optional[str],
     now: float = 0.0,
 ) -> Tuple[Optional[Dict[str, Any]], int]:
-    """合併同一元素的文字。
+    """Merge the text of the same element.
 
-    回傳 (合併後的元素, 衝突數)；不適用時元素為 None（呼叫端應退回元素級 LWW）。
+    Returns (the merged element, the number of conflicts); the element is
+    None when it does not apply (the caller should fall back to the element
+    level LWW).
     """
     if base is None:
         return None, 0
@@ -245,7 +269,8 @@ def merge_element_text(
         theirs_ts=_ts(theirs_el),
     )
 
-    # 以版本較新的一側為載體（非文字屬性），文字則用合併結果。
+    # The side with the newer version is used as the carrier (for the non text
+    # attributes), and the text uses the merged result.
     carrier = theirs_el if _version(theirs_el) >= _version(ours_el) else ours_el
     out = dict(carrier)
     out["originalText"] = merged
@@ -256,7 +281,8 @@ def merge_element_text(
 
 
 def refit_bound_text(elements: Sequence[Dict[str, Any]], element: Dict[str, Any]) -> None:
-    """綁定文字合併後重算換行與高度（就地修改 element 與其容器）。"""
+    """Recompute the line wrapping and the height of a bound text after the
+    merge (the element and its container are modified in place)."""
     container_id = element.get("containerId")
     if not container_id:
         return

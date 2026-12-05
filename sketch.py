@@ -1,17 +1,25 @@
-"""手繪草稿 → 標準幾何圖形的分類器（Module 5）。
+"""The classifier of a hand drawn sketch -> the standard geometric shapes
+(Module 5).
 
-Excalidraw 0.17.6 沒有原生高lighter，也沒有「草稿轉圖形」。
-本模組用手繪元素的點座標做幾何分類，判斷它最接近哪一種標準圖形：
+Excalidraw 0.17.6 has no native highlighter and no "sketch to shape".
+This module does a geometric classification with the point coordinates of the
+hand drawn element, to decide which standard shape it is the closest to:
 
-- **橢圓**：點集落在內接橢圓上 → (dx/rx)^2 + (dy/ry)^2 ≈ 1
-- **菱形**：點集落在菱形邊上 → |dx/rx| + |dy/ry| ≈ 1
-- **矩形**：點集落在矩形邊框上 → max(|dx/rx|, |dy/ry|) ≈ 1
+- **Ellipse**: the points lie on the inscribed ellipse -> (dx/rx)^2 +
+  (dy/ry)^2 ≈ 1
+- **Diamond**: the points lie on the edges of the diamond -> |dx/rx| + |dy/ry|
+  ≈ 1
+- **Rectangle**: the points lie on the frame of the rectangle ->
+  max(|dx/rx|, |dy/ry|) ≈ 1
 
-三種度量都對「邊界上」的點集給出接近 1 的值，但只有其中一種會對**整個點集**
-一致地接近 1；其餘兩種會明顯偏離。因此取「離 1 最近」的那個作為分類結果。
+The three measures give a value close to 1 for a point set that lies "on the
+boundary", but only one of them stays consistently close to 1 for the **whole
+point set**; the other two clearly deviate. Therefore the one that is
+"closest to 1" is taken as the classification result.
 
-分類之後由 server 端把 draw 元素換成對應的 rectangle／ellipse／diamond，
-讓下游的拓撲重建、匯出與 AI 讀取都能拿到標準圖形。
+After the classification, the server side replaces the draw element with the
+matching rectangle/ellipse/diamond, so that the downstream topology rebuild,
+the exports and the readings by the AI all get the standard shapes.
 """
 from __future__ import annotations
 
@@ -29,7 +37,8 @@ def _bbox(points: Sequence[Sequence[float]]) -> Tuple[float, float, float, float
 
 
 def classify_sketch(points: Sequence[Sequence[float]]) -> Optional[str]:
-    """回傳 "ellipse" / "diamond" / "rectangle"；無法判斷回 None。"""
+    """Return "ellipse" / "diamond" / "rectangle"; None when it cannot be
+    decided."""
     pts = [(float(p[0]), float(p[1])) for p in points if len(p) >= 2]
     if len(pts) < MIN_POINTS:
         return None
@@ -61,13 +70,16 @@ def classify_sketch(points: Sequence[Sequence[float]]) -> Optional[str]:
     ranked = sorted(metrics.items(), key=lambda kv: kv[1])
     best_name, best_err = ranked[0]
     second_err = ranked[1][1]
-    # 判定門檻（實測校準）：
-    #   矩形   best 0.000 / 次佳 0.875 → 差距 0.875
-    #   橢圓   best 0.000 / 次佳 0.111 → 差距 0.111
-    #   菱形   best 0.000 / 次佳 0.250 → 差距 0.250
-    #   亂塗   best 0.099 / 次佳 0.194 → 差距 0.095  ← 必須拒絕
-    # 因此：最佳誤差 <= 0.12 且與次佳差距 >= 0.10 才轉換。
-    # 寧可不轉，也不要把亂塗轉成看似正確的圖形。
+    # The decision thresholds (calibrated by measurement):
+    #   rectangle best 0.000 / second 0.875 -> the gap is 0.875
+    #   ellipse   best 0.000 / second 0.111 -> the gap is 0.111
+    #   diamond   best 0.000 / second 0.250 -> the gap is 0.250
+    #   scribble  best 0.099 / second 0.194 -> the gap is 0.095  <- must be
+    #     rejected
+    # Therefore the conversion only happens when the best error is <= 0.12 and
+    # the gap with the second best is >= 0.10.
+    # It is better not to convert than to turn a scribble into a shape that
+    # only looks correct.
     if best_err > 0.12:
         return None
     if (second_err - best_err) < 0.10:
@@ -82,9 +94,11 @@ def sketch_to_shape_element(
     make_text: Any,
     label: str = "",
 ) -> List[Dict[str, Any]]:
-    """把一個 draw 元素換成對應的標準幾何圖形（矩形／橢圓／菱形）。
+    """Replace a draw element with the matching standard geometric shape
+    (rectangle/ellipse/diamond).
 
-    make_box / make_text 由呼叫端注入（避免本模組依賴 elements 的細節）。
+    make_box / make_text are injected by the caller (so that this module does
+    not depend on the details of elements).
     """
     points = element.get("points") or []
     min_x, min_y, max_x, max_y = _bbox(points) if points else (

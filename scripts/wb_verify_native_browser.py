@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""瀏覽器層驗證：Excalidraw 原生檔匯出／匯入的 UI 是否可發現、可操作。
+"""Browser-level verification of the Excalidraw native file export/import UI.
 
-用 CDP（Chrome 9222）而非 playwright（未安裝）：
-- 開啟測試實例的白板頁（獨立 port／獨立資料目錄，不碰線上畫布）
-- 確認「匯出」分頁有匯出按鈕、匯入檔案控制項有可見 label
-- 實際點匯出按鈕 → 確認瀏覽器真的下載到 .excalidraw 檔
-- 實際選檔匯入 → 確認畫布元素增加、圖片檔案有內容（不是破圖）
-- 驗證完關閉分頁（避免留下 stale 分頁造成 revision race）
+It uses CDP (Chrome 9222) instead of playwright (not installed):
+- open the whiteboard page of the test instance (separate port / separate
+  data directory, the live canvas is never touched)
+- check that the "export" tab has an export button and that the import file
+  control has a visible label
+- actually click the export button -> confirm the browser really downloads an
+  .excalidraw file
+- actually pick a file and import it -> confirm the canvas element count grows
+  and the image file has content (not a broken image)
+- close the tab afterwards (a stale tab would cause a revision race)
 
-用法：wb_verify_native_browser.py <base_url> <token>
+Usage: wb_verify_native_browser.py <base_url> <token>
 """
 from __future__ import annotations
 
@@ -31,6 +35,14 @@ PNG = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
     "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
+
+# The text used for the imported element; the same constant is checked below.
+# It is board content (persisted data), so the stored value stays Traditional
+# Chinese; the English counterpart is documented next to it.
+NATIVE_TEXT = {
+    "text": "瀏覽器匯入測試",
+    "text_en": "Browser import test",
+}
 
 ok = True
 
@@ -80,8 +92,8 @@ async def main() -> int:
                 "roundness": None, "seed": 8, "version": 2, "versionNonce": 12,
                 "isDeleted": False, "updated": 1700000000000, "link": None,
                 "locked": False, "boundElements": [], "containerId": None,
-                "originalText": "瀏覽器匯入測試",
-                "text": "瀏覽器匯入測試",
+                "originalText": NATIVE_TEXT["text"],
+                "text": NATIVE_TEXT["text"],
                 "fontSize": 16, "fontFamily": 1, "textAlign": "left",
                 "verticalAlign": "top", "lineHeight": 1.25, "baseline": 13,
             },
@@ -124,7 +136,7 @@ async def main() -> int:
                     if "error" in raw:
                         raise RuntimeError("%s: %s" % (method, raw["error"]))
                     return raw.get("result", {})
-                # 事件忽略（背景分頁事件很多）
+                # Events are ignored (a background tab produces many of them)
 
         async def evaluate(session, expr):
             res = await send(
@@ -136,7 +148,7 @@ async def main() -> int:
                 raise RuntimeError(json.dumps(res["exceptionDetails"])[:300])
             return res.get("result", {}).get("value")
 
-        # 開新分頁
+        # Open a new tab
         target = await send(
             "Target.createTarget", {"url": BASE + "/board?token=" + TOKEN}
         )
@@ -155,7 +167,7 @@ async def main() -> int:
                 {"behavior": "allow", "downloadPath": download_dir},
             )
 
-            # 等 Excalidraw 就緒
+            # Wait until Excalidraw is ready
             ready = False
             for _ in range(60):
                 await asyncio.sleep(1)
@@ -169,11 +181,11 @@ async def main() -> int:
                     ready = False
                 if ready:
                     break
-            check("白板頁載入完成（Excalidraw 就緒）", bool(ready))
+            check("白板頁載入完成（Excalidraw 就緒）(the whiteboard page finished loading, Excalidraw is ready)", bool(ready))
             if not ready:
                 return 1
 
-            # 切到「匯出」分頁
+            # Switch to the "export" tab
             tab_clicked = await evaluate(
                 session,
                 """(() => {
@@ -184,10 +196,10 @@ async def main() -> int:
                     return 'clicked';
                 })()""",
             )
-            check("可找到「匯出」分頁並切換", tab_clicked == "clicked", tab_clicked)
+            check("可找到「匯出」分頁並切換 (the export tab was found and switched to)", tab_clicked == "clicked", tab_clicked)
             await asyncio.sleep(1)
 
-            # 匯出按鈕存在
+            # The export button exists
             btn = await evaluate(
                 session,
                 """(() => {
@@ -198,10 +210,10 @@ async def main() -> int:
                     return {text: b.textContent.trim(), visible: r.width > 0 && r.height > 0};
                 })()""",
             )
-            check("匯出 .excalidraw 按鈕存在且可見",
+            check("匯出 .excalidraw 按鈕存在且可見 (the export .excalidraw button exists and is visible)",
                   bool(btn and btn.get("visible")), btn)
 
-            # 匯入檔案控制項：有可見 label + input
+            # The import file control: a visible label + an input
             fi = await evaluate(
                 session,
                 """(() => {
@@ -222,13 +234,13 @@ async def main() -> int:
                     };
                 })()""",
             )
-            check("匯入檔案控制項存在（可發現）", bool(fi), fi)
-            check("匯入控制項有可見 label（不只靠 placeholder）",
+            check("匯入檔案控制項存在（可發現）(the import file control exists and is discoverable)", bool(fi), fi)
+            check("匯入控制項有可見 label（不只靠 placeholder）(the import control has a visible label, not only a placeholder)",
                   bool(fi and fi.get("hasLabel") and fi.get("labelVisible")), fi)
-            check("匯入控制項 accept 為 .excalidraw",
+            check("匯入控制項 accept 為 .excalidraw (the accept attribute of the import control is .excalidraw)",
                   bool(fi and ".excalidraw" in (fi.get("accept") or "")), fi)
 
-            # 實際點匯出按鈕 → 確認下載
+            # Actually click the export button -> confirm the download
             await evaluate(
                 session,
                 """(() => {
@@ -245,36 +257,36 @@ async def main() -> int:
                 if files:
                     dl = os.path.join(download_dir, files[0])
                     break
-            check("點匯出按鈕真的下載到檔案", bool(dl), os.listdir(download_dir))
+            check("點匯出按鈕真的下載到檔案 (clicking the export button really downloaded a file)", bool(dl), os.listdir(download_dir))
             if dl:
                 with open(dl, "r", encoding="utf-8") as fh:
                     got = json.load(fh)
-                check("下載檔為 Excalidraw 原生格式",
+                check("下載檔為 Excalidraw 原生格式 (the downloaded file is in the native Excalidraw format)",
                       got.get("type") == "excalidraw" and got.get("version") == 2,
                       {k: got.get(k) for k in ("type", "version")})
-                check("下載檔含頂層 files 欄位", isinstance(got.get("files"), dict))
+                check("下載檔含頂層 files 欄位 (the downloaded file has a top-level files field)", isinstance(got.get("files"), dict))
 
-            # 匯入前的元素數
+            # The element count before the import
             before_n = await evaluate(
                 session,
                 "(window.__wbExcalidraw.getSceneElements()||[]).length",
             )
 
-            # 實際選檔匯入
+            # Actually pick a file and import it
             doc = await send("DOM.getDocument", {"depth": -1}, session)
             node = await send(
                 "DOM.querySelector",
                 {"nodeId": doc["root"]["nodeId"], "selector": "#wb-import-excalidraw"},
                 session,
             )
-            check("可定位匯入檔案控制項", bool(node.get("nodeId")), node)
+            check("可定位匯入檔案控制項 (the import file control can be located)", bool(node.get("nodeId")), node)
             await send(
                 "DOM.setFileInputFiles",
                 {"files": [import_path], "nodeId": node["nodeId"]},
                 session,
             )
 
-            # 等匯入完成（元素數增加）
+            # Wait for the import to finish (the element count grows)
             after_n = before_n
             for _ in range(40):
                 await asyncio.sleep(1)
@@ -284,11 +296,11 @@ async def main() -> int:
                 )
                 if after_n > before_n:
                     break
-            check("匯入後畫布元素增加",
+            check("匯入後畫布元素增加 (the canvas element count grew after the import)",
                   isinstance(after_n, int) and after_n > (before_n or 0),
                   "%s -> %s" % (before_n, after_n))
 
-            # 匯入的文字有沒有真的在畫面上
+            # Is the imported text really rendered on the canvas?
             texts = await evaluate(
                 session,
                 """(() => {
@@ -297,13 +309,15 @@ async def main() -> int:
                     return els.map(e => e.text);
                 })()""",
             )
-            check("匯入的文字出現在畫布",
-                  bool(texts) and "瀏覽器匯入測試" in texts, texts)
+            check("匯入的文字出現在畫布 (the imported text appears on the canvas)",
+                  bool(texts) and NATIVE_TEXT["text"] in texts, texts)
 
-            # 圖片有沒有拿到檔案內容（不是破圖）
+            # Did the image really get the file content (not a broken image)?
             #
-            # 讀取位置必須是 api.getFiles()（0.17.6 的二進位檔在獨立的 this.files）；
-            # 讀 appState.files 只會驗到「自己塞回去的東西」→ 自我滿足，抓不到真缺陷。
+            # The read path must be api.getFiles() (in 0.17.6 the binary files
+            # live in a separate this.files); reading appState.files only
+            # verifies what we put back ourselves -> self-satisfying, it
+            # cannot catch a real defect.
             img_ok = await evaluate(
                 session,
                 """(() => {
@@ -319,17 +333,17 @@ async def main() -> int:
                             sample: have.length ? String(files[have[0]].dataURL).slice(0, 30) : null};
                 })()""",
             )
-            check("匯入的圖片元素在 getFiles() 有對應檔案內容（不是破圖）",
+            check("匯入的圖片元素在 getFiles() 有對應檔案內容（不是破圖）(the imported image element has matching file content in getFiles(), not a broken image)",
                   bool(img_ok and img_ok.get("count", 0) >= 1 and img_ok.get("have", 0) >= 1),
                   img_ok)
 
-            # 截圖存證
+            # Screenshot as evidence
             shot = await send("Page.captureScreenshot", {"format": "png"}, session)
             import base64
             shot_path = "/tmp/wb_native_browser.png"
             with open(shot_path, "wb") as fh:
                 fh.write(base64.b64decode(shot["data"]))
-            print("  INFO  截圖：%s" % shot_path)
+            print("  INFO  截圖 (screenshot)：%s" % shot_path)
 
         finally:
             try:

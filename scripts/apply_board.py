@@ -1,58 +1,68 @@
-"""以 spec 檔套用白板變更（AI 端的唯一寫入通道）。
+"""Apply whiteboard changes described by a spec file (the AI-side only write
+channel).
 
-設計目的：讓 AI 完全不必手寫 Excalidraw 裸 JSON（欄位易缺、seed 會跑掉、
-文字會脫框），只要描述「要做什麼」即可。
+Design goal: let the AI describe *what* to do instead of hand-writing raw
+Excalidraw JSON (fields are easily missing, seeds drift, and text overflows
+its container).
 
-用法：
+Usage:
     venv/bin/python scripts/apply_board.py --spec path/to/spec.json [--dry-run]
-    venv/bin/python scripts/apply_board.py --query          # 唯讀：畫布摘要
-    venv/bin/python scripts/apply_board.py --query-text     # 唯讀：純文字摘要
+    venv/bin/python scripts/apply_board.py --query          # read-only: canvas summary
+    venv/bin/python scripts/apply_board.py --query-text     # read-only: plain-text summary
 
-spec 格式：
+Spec format:
 {
-  "revision_base": 12,            // 選填；若與目前 revision 不符則中止（樂觀鎖）
+  "revision_base": 12,            // optional; abort when it differs from the
+                                  // current revision (optimistic lock)
   "operations": [
-    {"op": "section", "id": "sec1", "title": "分區名",
+    {"op": "section", "id": "sec1", "title": "Section name",
      "x": 400, "y": 80, "width": 600, "height": 400},
-    {"op": "sticky",  "id": "st1", "text": "便利貼內容",
+    {"op": "sticky",  "id": "st1", "text": "Sticky note content",
      "x": 430, "y": 150, "width": 180, "height": 120, "color": "#fff3bf"},
-    {"op": "box",     "id": "b1", "text": "方塊文字",
+    {"op": "box",     "id": "b1", "text": "Box text",
      "x": 100, "y": 100, "width": 220, "height": 100,
      "background_color": "#a5d8ff", "stroke_color": "#1971c2", "font_size": 16},
     {"op": "arrow",   "id": "ar1", "from": "st1", "to": "st2",
      "x": 610, "y": 210, "width": 120, "height": 0},
-    {"op": "todo",    "id": "td1", "title": "今日待辦",
+    {"op": "todo",    "id": "td1", "title": "Today's todos",
      "x": 100, "y": 400, "width": 280,
-     "items": ["買牛奶", {"text": "寫報告", "done": true}]},
+     "items": ["Buy milk", {"text": "Write the report", "done": true}]},
     {"op": "code",    "id": "cd1", "code": "print('hi')\n",
      "x": 500, "y": 400},
-    {"op": "update",  "id": "st1", "text": "改後文字", "x": 430, "y": 260},
+    {"op": "update",  "id": "st1", "text": "Updated text", "x": 430, "y": 260},
     {"op": "highlight", "id": "st1_text"},
-    {"op": "comment", "id": "cmt1", "title": "標題", "body": "內容",
+    {"op": "comment", "id": "cmt1", "title": "Title", "body": "Body",
      "element_id": "st1"},
     {"op": "delete",  "id": "old_sticky_1"}
   ]
 }
 
-以 element id 為準做 upsert：同 id 已存在就替換，不會產生重複元素。
-既有元素一律保留，絕不清空整張白板。
+Upsert is keyed on the element id: an id that already exists is replaced, so
+no duplicate elements are produced. Existing elements are always preserved;
+the whole board is never wiped.
 
-op 語意
-------
-建立類（section/sticky/box/arrow/todo/code）：以 id upsert。
-update：就地更新**既有**元素，不重建。支援 text / x / y / width / height /
-  background_color / stroke_color / opacity / font_size；
-  "group": true 時同群組元素跟著位移。對容器（sticky/box）改 text 會自動
-  找到綁定文字並重算換行與版面（fit_bound_text）。
-highlight：替既有**文字元素**加一條螢光筆高亮（與前端「高亮選取文字」同一
-  規格：透明邊框 + #ffd43b + opacity 45），並排到目標文字之前以確保疊序正確。
-comment：建立討論 thread（寫入 discussions.json，不動畫布元素、不 bump revision）。
-delete：刪除指定 id。
+Operation semantics
+-------------------
+Create types (section/sticky/box/arrow/todo/code): upsert by id.
+update: update an **existing** element in place instead of rebuilding it.
+  Supports text / x / y / width / height / background_color / stroke_color /
+  opacity / font_size; with "group": true the other members of the same group
+  move along. Changing text on a container (sticky/box) automatically locates
+  the bound text and recomputes wrapping and layout (fit_bound_text).
+highlight: add a highlighter stroke to an existing **text** element (same
+  specification as the front-end "highlight selected text": transparent
+  border + #ffd43b + opacity 45), inserted *before* the target text so the
+  z-order stays correct.
+comment: create a discussion thread (written to discussions.json; it touches
+  no canvas element and does not bump the revision).
+delete: remove the given id.
 
-寫入路徑與伺服器完全相同（boardio.write_state）：
-- 取得跨行程 flock，於鎖內完成「讀取 → 比對 revision_base → 寫入」，
-  因此 AI 端與白板服務端不會互相覆蓋（修掉 TOCTOU）。
-- revision 的量測基準與伺服器一致（皆為 boardio 的對外 revision）。
+The write path is exactly the same as the server's (boardio.write_state):
+- a cross-process flock is taken, and "read -> compare revision_base -> write"
+  happens inside the lock, so the AI side and the whiteboard server never
+  overwrite each other (fixes the TOCTOU race).
+- the revision measured here uses the same basis as the server (both are
+  boardio's public revision).
 """
 from __future__ import annotations
 
@@ -90,6 +100,20 @@ HIGHLIGHT_COLOR = "#ffd43b"
 HIGHLIGHT_OPACITY = 45
 
 
+class BilingualError(SystemExit):
+    """User-facing error carrying a Traditional Chinese and an English text.
+
+    ``str(exc)`` keeps the Traditional Chinese message because the existing
+    tests and the AI collaboration workflow assert on it; the English
+    counterpart is kept in the ``en`` attribute and printed by ``main``.
+    """
+
+    def __init__(self, zh: str, en: str):
+        super().__init__(zh)
+        self.zh = zh
+        self.en = en
+
+
 def _num(op: Dict[str, Any], key: str, default: float = 0.0) -> float:
     try:
         return float(op.get(key, default))
@@ -102,7 +126,8 @@ def _now_ms() -> float:
 
 
 def _bump(el: Dict[str, Any]) -> Dict[str, Any]:
-    """遞增版本並更新時間戳（讓元素級合併判定新者勝）。"""
+    """Bump the version and refresh the timestamp (so element-level merging
+    treats the element as the newer one)."""
     version = int(el.get("version") or 1) + 1
     el["version"] = version
     el["updated"] = _now_ms()
@@ -121,7 +146,7 @@ def _live_index(elements: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]
 def _find_bound_text(
     container: Dict[str, Any], elements: Iterable[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:
-    """找出容器綁定的文字元素。"""
+    """Find the text element bound to a container."""
     cid = container.get("id")
     for el in elements:
         if el.get("type") == "text" and el.get("containerId") == cid:
@@ -142,7 +167,8 @@ def _apply_update(
     base: Dict[str, Any],
     elements: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """就地更新既有元素；回傳受影響的元素清單（目標 + 綁定文字 + 群組）。"""
+    """Update an existing element in place; return the list of affected
+    elements (the target + its bound text + group members)."""
     new = copy.deepcopy(base)
     touched: List[Dict[str, Any]] = []
     old_x = float(base.get("x") or 0)
@@ -173,7 +199,11 @@ def _apply_update(
             src = _find_bound_text(new, elements)
             label = copy.deepcopy(src) if src else None
         if label is None:
-            raise SystemExit("update 指定了 text，但元素沒有可更新的文字: " + str(base.get("id")))
+            raise BilingualError(
+                "update 指定了 text，但元素沒有可更新的文字: " + str(base.get("id")),
+                "update specified text but the element has no updatable text: "
+                + str(base.get("id")),
+            )
         label["originalText"] = content
         font_size = int(label.get("fontSize") or 16)
         if "font_size" in op:
@@ -181,13 +211,14 @@ def _apply_update(
             label["fontSize"] = font_size
             new["fontSize"] = font_size
         if label is new:
-            # 獨立文字元素：依既有寬度換行並重算高度
+            # Standalone text element: wrap by the existing width and recompute height
             max_w = float(new.get("width") or 0) or 100.0
             _, text_h, wrapped = measure_text(content, font_size, max_w)
             new["text"] = wrapped
             new["height"] = text_h
         else:
-            # 容器：重算綁定文字的換行與位置，必要時撐開容器
+            # Container: recompute the bound text wrapping and position,
+            # growing the container when needed
             fit_bound_text(new, label)
             touched.append(label)
 
@@ -213,7 +244,8 @@ def _apply_update(
 def _make_highlight(
     op: Dict[str, Any], target: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """建立螢光筆高亮矩形（規格與前端「高亮選取文字」一致）。"""
+    """Build the highlighter rectangle (same specification as the front-end
+    "highlight selected text" feature)."""
     hl_id = op.get("highlight_id") or make_id("hl", target["id"])
     return {
         "id": hl_id,
@@ -247,10 +279,10 @@ def _make_highlight(
 
 
 def _reorder_highlights(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """把高亮矩形排到其目標文字之前。
+    """Move every highlight rectangle in front of its target text.
 
-    Excalidraw 以陣列順序決定繪製疊序；高亮必須在文字「後面」，
-    否則半透明黃色會蓋在文字上。
+    Excalidraw decides the painting order by array order; a highlight must sit
+    *behind* the text, otherwise the semi-transparent yellow covers the text.
     """
     highlights = [
         el
@@ -291,7 +323,10 @@ def build_elements(
         kind = (op.get("op") or "").lower()
         el_id = op.get("id")
         if not el_id:
-            raise SystemExit("每個 operation 都必須有 id")
+            raise BilingualError(
+                "每個 operation 都必須有 id",
+                "every operation must have an id",
+            )
 
         if kind == "section":
             elements = make_section(
@@ -331,7 +366,8 @@ def build_elements(
                 bind_arrow(el, start, end)
             elements = [el]
         elif kind == "todo":
-            # 待辦清單：勾選框造型取自 Excalidraw Libraries 的 html-input-elements
+            # Todo list: the checkbox styling is taken from the
+            # html-input-elements library of Excalidraw Libraries
             elements = blocks.make_todo_list(
                 el_id,
                 op.get("items") or [],
@@ -340,7 +376,8 @@ def build_elements(
                 op.get("title") or None,
             )
         elif kind == "code":
-            # 程式碼區塊：外框造型取自 Excalidraw Libraries 的 code-essentials
+            # Code block: the frame styling is taken from the code-essentials
+            # library of Excalidraw Libraries
             elements = blocks.make_code_block(
                 el_id,
                 op.get("code", ""),
@@ -351,24 +388,34 @@ def build_elements(
         elif kind == "update":
             base = existing.get(el_id)
             if base is None:
-                raise SystemExit(
-                    "update 找不到既有元素: %s（先用 --query 確認 id）" % el_id
+                raise BilingualError(
+                    "update 找不到既有元素: %s（先用 --query 確認 id）" % el_id,
+                    "update could not find an existing element: %s "
+                    "(use --query to confirm the id)" % el_id,
                 )
             elements = _apply_update(op, base, current_elements)
         elif kind == "highlight":
             target = existing.get(el_id)
             if target is None:
-                raise SystemExit(
-                    "highlight 找不到既有元素: %s（先用 --query 確認 id）" % el_id
+                raise BilingualError(
+                    "highlight 找不到既有元素: %s（先用 --query 確認 id）" % el_id,
+                    "highlight could not find an existing element: %s "
+                    "(use --query to confirm the id)" % el_id,
                 )
             if target.get("type") != "text":
-                raise SystemExit("highlight 目標必須是文字元素: " + str(el_id))
+                raise BilingualError(
+                    "highlight 目標必須是文字元素: " + str(el_id),
+                    "the highlight target must be a text element: " + str(el_id),
+                )
             elements = [_make_highlight(op, target)]
         elif kind in ("delete", "comment"):
-            # delete 在 _merge 階段處理；comment 不產生畫布元素
+            # delete is handled in the _merge stage; comment produces no canvas element
             elements = []
         else:
-            raise SystemExit("不支援的 op: " + str(kind))
+            raise BilingualError(
+                "不支援的 op: " + str(kind),
+                "unsupported op: " + str(kind),
+            )
 
         for el in elements:
             created[el["id"]] = el
@@ -377,10 +424,11 @@ def build_elements(
 
 
 def build_summary(elements: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """畫布元素摘要（給 AI 讀，省 token）。
+    """Summary of the canvas elements (for the AI to read; saves tokens).
 
-    容器（sticky/box）的文字由其綁定的文字子元素代表，
-    因此子元素不單獨列出，只在容器上顯示文字，避免重複。
+    The text of a container (sticky/box) is represented by its bound text child
+    element, so child elements are not listed on their own: the text is shown
+    on the container instead, avoiding duplicates.
     """
     live = [el for el in elements if not el.get("isDeleted")]
     ctext = container_text_map(live)
@@ -426,7 +474,7 @@ def _summary_text(summary: List[Dict[str, Any]]) -> str:
 
 
 def query_board(as_text: bool = False) -> Dict[str, Any]:
-    """唯讀：回傳畫布摘要（不寫入、不 bump revision）。"""
+    """Read-only: return the canvas summary (no write, no revision bump)."""
     state = boardio.read_state(server.BOARD_STATE_FILE)
     summary = build_summary(state["elements"])
     if as_text:
@@ -452,9 +500,12 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
 
     base = spec.get("revision_base")
     if base is not None and int(base) != current_revision:
-        raise SystemExit(
+        raise BilingualError(
             "revision 不符：目前 %s，spec 寫 %s。請重新讀取 board_topology.json 後再產生 spec。"
-            % (current_revision, base)
+            % (current_revision, base),
+            "revision mismatch: the current revision is %s while the spec says "
+            "%s. Re-read board_topology.json and regenerate the spec."
+            % (current_revision, base),
         )
 
     new_elements = build_elements(ops, existing, current_elements)
@@ -484,7 +535,8 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
             "dry_run": True,
         }
 
-    # 跨行程鎖內完成「讀取 → 比對 → 寫入」（與伺服器同一段程式碼）
+    # "Read -> compare -> write" happens inside the cross-process lock
+    # (the very same code path as the server)
     new_state = boardio.write_state(
         base_revision=base,
         merge=_merge,
@@ -494,7 +546,8 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
     server.rebuild_topology(new_state, [])
     server.take_snapshot()
 
-    # 討論 thread 在寫入成功後才建立（避免 revision 中止時留下副作用）
+    # Discussion threads are created only after a successful write (so an
+    # aborted revision leaves no side effects behind)
     created_threads: List[str] = []
     for op in ops:
         if (op.get("op") or "").lower() != "comment":
@@ -522,28 +575,53 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="套用白板變更 spec")
-    parser.add_argument("--spec", help="spec JSON 檔路徑")
-    parser.add_argument("--dry-run", action="store_true", help="只預覽不寫入")
-    parser.add_argument("--query", action="store_true", help="唯讀：輸出畫布元素摘要")
-    parser.add_argument("--query-text", action="store_true", help="唯讀：輸出純文字摘要")
+    parser = argparse.ArgumentParser(
+        description="套用白板變更 spec (apply whiteboard changes from a spec)"
+    )
+    parser.add_argument(
+        "--spec", help="spec JSON 檔路徑 (path to the spec JSON file)"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="只預覽不寫入 (preview only, no write)"
+    )
+    parser.add_argument(
+        "--query",
+        action="store_true",
+        help="唯讀：輸出畫布元素摘要 (read-only: print the canvas element summary)",
+    )
+    parser.add_argument(
+        "--query-text",
+        action="store_true",
+        help="唯讀：輸出純文字摘要 (read-only: print the plain-text summary)",
+    )
     args = parser.parse_args()
 
-    if args.query or args.query_text:
-        result = query_board(as_text=args.query_text and not args.query)
+    try:
+        if args.query or args.query_text:
+            result = query_board(as_text=args.query_text and not args.query)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+
+        if not args.spec:
+            raise BilingualError(
+                "需要 --spec，或使用 --query 進行唯讀查詢",
+                "--spec is required, or use --query for a read-only query",
+            )
+
+        spec_path = Path(args.spec)
+        if not spec_path.exists():
+            raise BilingualError(
+                "找不到 spec 檔: " + str(spec_path),
+                "spec file not found: " + str(spec_path),
+            )
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+
+        result = apply_spec(spec, dry_run=args.dry_run)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return
-
-    if not args.spec:
-        raise SystemExit("需要 --spec，或使用 --query 進行唯讀查詢")
-
-    spec_path = Path(args.spec)
-    if not spec_path.exists():
-        raise SystemExit("找不到 spec 檔: " + str(spec_path))
-    spec = json.loads(spec_path.read_text(encoding="utf-8"))
-
-    result = apply_spec(spec, dry_run=args.dry_run)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    except BilingualError as exc:
+        print(exc.zh, file=sys.stderr)
+        print("(English) " + exc.en, file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

@@ -1,10 +1,14 @@
-"""啟動器：同時綁定 loopback 與 Tailscale IP。
+"""The launcher: it binds the loopback and the Tailscale IP at the same time.
 
-uvicorn 的 --host 只能給一個位址，因此自建 socket 交給 uvicorn.Server.run(sockets=...)。
-Tailscale IP 在開機初期可能尚未就緒，故對非 loopback 位址保留重試。
+The --host of uvicorn only accepts one address, therefore the sockets are
+created by hand and handed over to uvicorn.Server.run(sockets=...).
+The Tailscale IP may not be ready yet at the beginning of the boot, so a
+retry is kept for the addresses that are not the loopback.
 
-安全邊界：啟動時即拒絕公開位址（0.0.0.0 / ::）與非 Tailscale 位址，
-避免環境變數被誤設而把白板暴露到區網。
+The security boundary: the public addresses (0.0.0.0 / ::) and the addresses
+that are not Tailscale are rejected right at the startup, so that a
+misconfigured environment variable cannot expose the whiteboard to the local
+network.
 """
 from __future__ import annotations
 
@@ -25,13 +29,17 @@ PORT = int(os.getenv("WHITEBOARD_PORT", "18790"))
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 FORBIDDEN_HOSTS = {"0.0.0.0", "::", "*", ""}
 
-# 允許綁定的私有位址前綴（皆為非公開網段，不會暴露到公開網際網路）：
-#   - 100.64.0.0/10、fd00::/8 → Tailscale CGNAT 與 ULA
-#   - 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16 → RFC1918 區網
+# The prefixes of the private addresses that are allowed to be bound (they are
+# all private networks, they are not exposed to the public internet):
+#   - 100.64.0.0/10 and fd00::/8 -> the Tailscale CGNAT and the ULA
+#   - 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 -> the RFC1918 local networks
 #
-# 預設只綁 loopback；部署者請於 whiteboard.env 設定 WHITEBOARD_BIND_HOSTS，
-# 例如「127.0.0.1,100.64.0.1,192.168.1.10」（僅允許私有位址）。
-# 仍拒絕 0.0.0.0 / :: 等公開位址 —— 那會讓白板暴露到所有介面。
+# By default only the loopback is bound; the deployer has to set
+# WHITEBOARD_BIND_HOSTS in whiteboard.env, for example
+# "127.0.0.1,100.64.0.1,192.168.1.10" (only the private addresses are
+# allowed).
+# The public addresses like 0.0.0.0 / :: are still rejected - binding them
+# would expose the whiteboard to every interface.
 ALLOWED_PRIVATE_PREFIXES = ("100.", "fd", "10.", "192.168.")
 ALLOWED_PRIVATE_172 = tuple("172.%d." % i for i in range(16, 32))
 HOSTS = [
@@ -43,29 +51,36 @@ RETRY_SECONDS = int(os.getenv("WHITEBOARD_BIND_RETRY_SEC", "120"))
 
 
 def _is_allowed_private(host: str) -> bool:
-    """是否為允許綁定的私有位址。"""
+    """Whether it is a private address that is allowed to be bound."""
     if host.startswith(ALLOWED_PRIVATE_PREFIXES):
         return True
     return host.startswith(ALLOWED_PRIVATE_172)
 
 
 def validate_hosts(hosts: List[str]) -> List[str]:
-    """拒絕公開位址與未授權的私有位址（安全邊界）。
+    """Reject the public addresses and the unauthorized private addresses (the
+    security boundary).
 
-    允許：loopback、Tailscale（100.x / fd..）、RFC1918 區網（10./172.16-31./192.168.）。
-    拒絕：0.0.0.0 / :: / * 等公開位址 —— 綁上去會讓白板暴露到所有介面。
+    Allowed: the loopback, the Tailscale (100.x / fd..), the RFC1918 local
+    networks (10./172.16-31./192.168.).
+    Rejected: the public addresses like 0.0.0.0 / :: / * - binding them would
+    expose the whiteboard to every interface.
     """
     bad = [h for h in hosts if h in FORBIDDEN_HOSTS]
     if bad:
         raise SystemExit(
-            "whiteboard: 拒絕綁定公開位址 %s（安全邊界：不得綁 0.0.0.0）" % bad
+            "whiteboard: 拒絕綁定公開位址 %s（安全邊界：不得綁 0.0.0.0） / "
+            "refusing to bind the public address %s (the security boundary: "
+            "0.0.0.0 must not be bound)" % (bad, bad)
         )
     for host in hosts:
         if host in LOOPBACK_HOSTS:
             continue
         if not _is_allowed_private(host):
             raise SystemExit(
-                "whiteboard: 僅允許 loopback／Tailscale／RFC1918 區網位址，拒絕 %s" % host
+                "whiteboard: 僅允許 loopback／Tailscale／RFC1918 區網位址，拒絕 %s / "
+                "only the loopback, the Tailscale and the RFC1918 local network "
+                "addresses are allowed, %s was rejected" % (host, host)
             )
     return hosts
 
@@ -91,7 +106,11 @@ def collect_sockets() -> list:
                 print(f"[whiteboard] bound {host}:{PORT}", flush=True)
             except OSError as exc:
                 still.append(host)
-                print(f"[whiteboard] bind {host}:{PORT} 失敗：{exc}", flush=True)
+                print(
+                    f"[whiteboard] bind {host}:{PORT} 失敗：{exc} / "
+                    f"the bind of {host}:{PORT} failed: {exc}",
+                    flush=True,
+                )
         pending = still
         if pending:
             print(
@@ -102,7 +121,9 @@ def collect_sockets() -> list:
     if pending:
         print(f"[whiteboard] skip unreachable hosts: {pending}", flush=True)
     if not sockets:
-        raise SystemExit("whiteboard: no bindable host")
+        raise SystemExit(
+            "whiteboard: 沒有可綁定的位址 / whiteboard: no bindable host"
+        )
     return sockets
 
 

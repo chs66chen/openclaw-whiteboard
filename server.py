@@ -1,10 +1,13 @@
-"""OpenClaw 互動白板後端（FastAPI）。
+"""OpenClaw interactive whiteboard backend (FastAPI).
 
-設計重點（對應 docs/SPEC.md）：
-- revision 樂觀鎖：前端同步帶 baseRevision，不符回 409，避免 AI 的修改被靜默覆蓋。
-- 專屬 hook mapping 喚醒 agent：POST /hooks/whiteboard（見 hooks.mappings）。
-- 認證：Bearer token 或 wb_token cookie（HttpOnly），僅綁 loopback + Tailscale IP。
-- SSE：mtime 變化推送 + 15 秒 keepalive。
+Design highlights (see docs/SPEC.md):
+- revision optimistic lock: the frontend syncs with baseRevision, a mismatch
+  returns 409 so AI edits are never silently overwritten.
+- dedicated hook mapping wakes the agent: POST /hooks/whiteboard (see
+  hooks.mappings).
+- authentication: Bearer token or the HttpOnly wb_token cookie, bound to
+  loopback + Tailscale IPs only.
+- SSE: pushes on mtime changes plus a 15 second keepalive.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException, Request, Response
+from fastapi import Body, FastAPI, Request, Response
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -59,8 +62,9 @@ TRASH_DIR = SNAPSHOTS_DIR / ".trash"
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 BOARD_STATE_FILE = DATA_DIR / "board_state.json"
-# 現行 Control UI 入口網址（Portal 每次重開的隨機網址）。
-# Portal 是 Gateway 記憶體狀態，Gateway 端不落地保存 → 由自癒回合寫入此檔。
+# Current Control UI entry URL (the Portal uses a random URL on every reopen).
+# The Portal is in-memory Gateway state and is not persisted by the Gateway
+# -> the self-healing round writes it into this file.
 PORTAL_URL_FILE = DATA_DIR / "portal_url.json"
 BOARD_TOPOLOGY_FILE = DATA_DIR / "board_topology.json"
 COMMENTS_QUEUE_FILE = DATA_DIR / "comments_queue.json"
@@ -77,18 +81,23 @@ MAX_SNAPSHOTS = 20
 MAX_ELEMENTS = 5000
 SECTION_MIN_W = 520
 SECTION_MIN_H = 360
+# Fallback title of a section frame without a title text element.
+# The zh/en pair form keeps both languages readable in the exported outline.
+UNNAMED_SECTION = "未命名分區"
 SSE_POLL_INTERVAL = 0.4
 SSE_KEEPALIVE_SEC = 15.0
 TASK_DONE_FILE = DATA_DIR / "task_done.json"
-# 任務監看器的輪詢間隔（秒）。做成常數以便測試快速執行。
+# Poll interval (seconds) of the task watcher. A constant so tests run fast.
 TASK_WATCH_INTERVAL_SEC = 2.0
 TASK_TIMEOUT_SEC = int(os.getenv("WHITEBOARD_TASK_TIMEOUT_SEC", "900"))
 SSE_MAX_CONNECTIONS_PER_IP = int(os.getenv("WHITEBOARD_SSE_MAX_CONN_PER_IP", "8"))
 _SSE_CONNECTIONS: Dict[str, int] = {}
 
-# 任務佇列（重要）：OpenClaw 對同一邏輯 sessionKey 的請求會序列化到前一個跑完，
-# 後到的請求會撞 15 秒 admission timeout 而回 "did not start before admission timeout"。
-# 共用同一塊白板時必須一次只讓一個 agent 執行，因此在白板服務端自行排隊。
+# Task queue (important): OpenClaw serializes requests for the same logical
+# sessionKey until the previous one finishes, so a later request hits the
+# 15 second admission timeout and gets "did not start before admission timeout".
+# Only one agent may edit a shared whiteboard at a time, so the whiteboard
+# server queues the tasks itself.
 QUEUE: List[Dict[str, Any]] = []
 INFLIGHT: Optional[Dict[str, Any]] = None
 RETRY_DELAY_SEC = 20
@@ -100,14 +109,45 @@ HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
 
 # --------------------------------------------------------------------------
-# 工具函式
+class BilingualDetail(JSONResponse, Exception):
+    """Raised to abort a request with a bilingual error body.
+
+    The body keeps the documented wire shape::
+
+        {"detail": "<zh-TW>", "detail_en": "<en>"}
+
+    ``detail`` stays the Traditional Chinese text so the existing clients and
+    tests keep working; ``detail_en`` is the English twin the frontend picks
+    when the UI language is English.
+    """
+
+    def __init__(self, status_code: int, zh: str, en: str) -> None:
+        JSONResponse.__init__(
+            self, content={"detail": zh, "detail_en": en}, status_code=status_code
+        )
+        Exception.__init__(self, zh)
+        self.zh = zh
+        self.en = en
+
+
+def _bilingual_detail(status_code: int, zh: str, en: str) -> JSONResponse:
+    """Build a bilingual HTTP error body (Traditional Chinese plus English).
+
+    The returned object is also an exception, so a route can simply do
+    ``raise _bilingual_detail(400, "<zh>", "<en>")``.
+    """
+    return BilingualDetail(status_code, zh, en)
+
+
+# --------------------------------------------------------------------------
+# Utility functions
 # --------------------------------------------------------------------------
 def now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
 def write_json_atomic(path: Path, data: Any) -> None:
-    """原子寫入 + 0600 權限（tmp+replace 不會繼承原檔權限）。"""
+    """Atomic write with 0600 permissions (tmp+replace does not inherit them)."""
     boardio.write_json_atomic(path, data)
 
 
@@ -120,7 +160,7 @@ def fingerprint(elements: List[Dict[str, Any]]) -> str:
 
 
 def _mtime(path: Path) -> float:
-    """檔案 mtime（檔案不存在時回 0）。"""
+    """File mtime (0 when the file does not exist)."""
     try:
         return path.stat().st_mtime
     except OSError:
@@ -132,16 +172,20 @@ def safe_eq(a: Optional[str], b: Optional[str]) -> bool:
 
 
 # --------------------------------------------------------------------------
-# 白板狀態儲存（含 revision 樂觀鎖）
+# Board state storage (including the revision optimistic lock)
 # --------------------------------------------------------------------------
 class BoardStore:
-    """白板狀態存取（委派給 boardio 的跨行程安全實作）。
+    """Board state access (delegated to the cross-process safe boardio layer).
 
-    revision 規則（server 與 AI 端一致，細節見 boardio.py）：
-    - 寫入一律在 fcntl 跨行程鎖內完成「讀取 → 比對 baseRevision → 寫入」，
-      杜絕檢查與寫入之間被另一行程插入（TOCTOU，會靜默吃掉 AI 的修改）。
-    - 內容未變更時不 bump revision、不重寫檔案（消除無意義回寫迴圈）。
-    - read() 為純讀，不寫檔（修掉「讀取會改檔」的副作用）。
+    Revision rules (identical on the server and the AI side, details in
+    boardio.py):
+    - every write performs "read -> compare baseRevision -> write" inside the
+      fcntl cross-process lock, so nobody can slip in between the check and
+      the write (a TOCTOU window would silently drop the AI's edits).
+    - unchanged content neither bumps the revision nor rewrites the file
+      (removes pointless write-back loops).
+    - read() is a pure read and never writes (fixes the "reading modifies the
+      file" side effect).
     """
 
     def read(self) -> Dict[str, Any]:
@@ -173,30 +217,33 @@ board_store = BoardStore()
 
 
 def files_path() -> Path:
-    """圖片檔案庫路徑。
+    """Path of the image file store.
 
-    在執行期由 DATA_DIR 推導（而不是 module 級常數），
-    測試只要改 DATA_DIR 就會自動把檔案庫指到暫存目錄，
-    不會污染正式資料。
+    Derived from DATA_DIR at run time (instead of a module level constant) so
+    a test that only changes DATA_DIR automatically points the file store at
+    a temporary directory and never touches the real data.
     """
     return DATA_DIR / "files.json"
 
 
 # --------------------------------------------------------------------------
-# 拓撲重建（供 AI 低 Token 讀取）
+# Topology rebuild (for low-token AI reading)
 # --------------------------------------------------------------------------
 def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str, Any]:
-    """由白板元素重建語意拓撲（供 AI 低 Token 讀取）。
+    """Rebuild the semantic topology from the board elements (for AI reading).
 
-    兩階段處理，結果與元素順序無關（修掉「標題排在矩形之前就會重複出現在
-    nodes」的順序相依缺陷）：
-    1. 先辨識所有分區矩形並「認領」分區標題。
-    2. 再輸出 sections / nodes / connections；已被認領的標題不會重複出現在 nodes。
+    Two phases, so the result does not depend on the element order (this fixes
+    the order dependency where a title placed before a rectangle showed up
+    twice in nodes):
+    1. identify every section rectangle first and "claim" its section title.
+    2. then emit sections / nodes / connections; a claimed title never shows
+       up in nodes again.
     """
     elements = [el for el in state.get("elements", []) if not el.get("isDeleted")]
     texts = container_text_map(elements)
 
-    # 沒有 containerId 的自由文字元素（分區標題屬於這種），供分區認領
+    # Free text elements without a containerId (section titles are such),
+    # used for claiming the section titles
     free_texts = [
         el for el in elements
         if el.get("type") == "text" and not el.get("containerId")
@@ -210,7 +257,8 @@ def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str
         and float(el.get("height") or 0) >= SECTION_MIN_H
     ]
 
-    # ── 階段一：認領分區標題（先於節點輸出，故與元素順序無關）──
+    # ── Phase 1: claim the section titles (before the nodes are emitted, so the
+    # result does not depend on the element order) ──
     claimed_text_ids: set = set()
     section_titles: Dict[str, str] = {}
     for sec in section_rects:
@@ -239,7 +287,7 @@ def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str
     nodes: List[Dict[str, Any]] = []
     connections: List[Dict[str, Any]] = []
 
-    # ── 階段二：輸出拓撲 ──
+    # ── Phase 2: emit the topology ──
     for el in elements:
         el_type = el.get("type")
         el_id = el.get("id")
@@ -256,7 +304,7 @@ def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str
                 sections.append(
                     {
                         "id": el_id,
-                        "title": section_titles.get(el_id) or label or "未命名分區",
+                        "title": section_titles.get(el_id) or label or UNNAMED_SECTION,
                         "bounds": [
                             round(float(el.get("x") or 0)),
                             round(float(el.get("y") or 0)),
@@ -317,21 +365,23 @@ def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str
 
 
 def take_snapshot() -> Optional[Path]:
-    """建立白板快照；失敗時回傳 None（不可回傳不存在的路徑）。"""
+    """Create a board snapshot; returns None on failure (never a bogus path)."""
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = SNAPSHOTS_DIR / f"board_{ts}.json"
     try:
         shutil.copy2(BOARD_STATE_FILE, dest)
     except OSError:
-        # 快照失敗不可吞掉後仍回傳 dest：那會讓稽核紀錄指向不存在的檔案，
-        # 稽核形同虛設。回傳 None 讓呼叫端能明確標記失敗。
+        # A failed snapshot must not be swallowed and still return dest: that
+        # would point the audit record at a file that does not exist, making
+        # the audit worthless. Return None so the caller can mark the failure.
         return None
     prune_snapshots()
     return dest
 
 
 def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
-    """保留最近 keep 份快照；多出的移到 .trash（不直接刪除，符合可回復原則）。"""
+    """Keep the newest keep snapshots; the extra ones move to .trash (they are
+    not deleted, so they stay recoverable)."""
     try:
         files = sorted(
             SNAPSHOTS_DIR.glob("board_*.json"),
@@ -349,7 +399,7 @@ def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
 
 
 # --------------------------------------------------------------------------
-# 工作狀態
+# Job state
 # --------------------------------------------------------------------------
 def save_jobs() -> None:
     try:
@@ -358,8 +408,10 @@ def save_jobs() -> None:
         pass
 
 
-# job id 序號：毫秒時間戳在同一毫秒內會碰撞，兩個先後建立的任務會拿到同一個 id。
-# 會共用同一個 id → JOBS 互相覆寫、狀態錯置。故補上行程內唯一序號。
+# Job id sequence: a millisecond timestamp collides within the same
+# millisecond, so two jobs created back to back would get the same id. They
+# would overwrite each other in JOBS and mix up their status. Add a
+# process-unique sequence number.
 _job_seq = 0
 
 
@@ -371,12 +423,13 @@ def new_job(kind: str, prompt: str) -> Dict[str, Any]:
         "id": job_id,
         "kind": kind,
         "status": "dispatched",
-        # 完整保存指令，服務重啟後才能復原排隊任務
+        # Keep the full prompt, so queued tasks can be restored after a restart
         "prompt": prompt,
         "created_at": now_iso(),
         "updated_at": now_iso(),
         "run_id": None,
         "error": None,
+        "error_en": None,
     }
     JOBS[job_id] = job
     save_jobs()
@@ -391,7 +444,7 @@ def update_job(job: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
 
 
 def update_positions() -> None:
-    """更新佇列中各任務的排隊位置。"""
+    """Refresh the queue position of every queued task."""
     base = 1 if INFLIGHT is not None else 0
     for index, item in enumerate(QUEUE):
         item["job"]["queue_position"] = base + index + 1
@@ -400,7 +453,8 @@ def update_positions() -> None:
 
 
 def enqueue_task(kind: str, prompt: str, selected_ids: List[str]) -> Dict[str, Any]:
-    """把任務放進白板端的佇列（保證同一時間只有一個 agent 在改板）。"""
+    """Put a task into the whiteboard side queue (only one agent may edit the
+    board at a time)."""
     job = new_job(kind, prompt)
     job["status"] = "queued"
     QUEUE.append(
@@ -418,7 +472,7 @@ def enqueue_task(kind: str, prompt: str, selected_ids: List[str]) -> Dict[str, A
 
 
 async def pump_queue() -> Dict[str, Any]:
-    """若沒有進行中的任務，把佇列頭部送給 agent。"""
+    """If no task is in flight, hand the head of the queue to the agent."""
     global INFLIGHT
     if INFLIGHT is not None:
         return {"dispatched": False, "reason": "busy", "inflight": INFLIGHT["task_id"]}
@@ -442,8 +496,10 @@ async def pump_queue() -> Dict[str, Any]:
         update_job(task["job"], status="running", run_id=detail.get("runId"), queue_position=0)
     else:
         reason = str(result.get("error") or result.get("detail"))
+        reason_en = result.get("error_en")
         if "admission timeout" in reason or "did not start" in reason:
-            # Gateway 端同一 sessionKey 還有前一個 run 在跑，稍後自動重試而不是判死
+            # The Gateway still runs the previous task for the same sessionKey:
+            # retry later instead of declaring the task dead.
             global _next_retry_at
             QUEUE.insert(0, task)
             _next_retry_at = time.time() + RETRY_DELAY_SEC
@@ -451,17 +507,27 @@ async def pump_queue() -> Dict[str, Any]:
                 task["job"],
                 status="queued",
                 error=None,
-                retry_note="Gateway 忙碌中，稍後自動重試",
+                error_en=None,
+                retry_note=(
+                    "Gateway 忙碌中，稍後自動重試"
+                    " / Gateway is busy, retrying automatically later"
+                ),
             )
             update_positions()
         else:
-            update_job(task["job"], status="failed", error=reason)
+            update_job(
+                task["job"],
+                status="failed",
+                error=reason,
+                error_en=str(reason_en) if reason_en else None,
+            )
     save_jobs()
     return {"dispatched": True, "hook": result}
 
 
 async def watch_tasks() -> None:
-    """背景監看任務完成標記，完成後放行下一個任務。"""
+    """Watch the task completion marker in the background and release the next
+    task once it is done."""
     global INFLIGHT, _next_retry_at
     while True:
         await asyncio.sleep(TASK_WATCH_INTERVAL_SEC)
@@ -477,6 +543,7 @@ async def watch_tasks() -> None:
                     INFLIGHT["job"],
                     status=done.get("status", "done"),
                     error=done.get("error"),
+                    error_en=done.get("error_en") or done.get("error"),
                     summary=done.get("summary"),
                 )
                 INFLIGHT = None
@@ -489,6 +556,10 @@ async def watch_tasks() -> None:
                     INFLIGHT["job"],
                     status="failed",
                     error="任務逾時（超過 %d 秒未回報完成）" % TASK_TIMEOUT_SEC,
+                    error_en=(
+                        "The task timed out (no completion report within %d seconds)"
+                        % TASK_TIMEOUT_SEC
+                    ),
                 )
                 INFLIGHT = None
                 save_jobs()
@@ -500,7 +571,7 @@ async def watch_tasks() -> None:
 
 
 # --------------------------------------------------------------------------
-# 認證
+# Authentication
 # --------------------------------------------------------------------------
 def extract_token(request: Request) -> Optional[str]:
     auth = request.headers.get("authorization", "")
@@ -512,15 +583,19 @@ def extract_token(request: Request) -> Optional[str]:
     return request.cookies.get("wb_token")
 
 
-# 可信任的反向代理對端（僅 loopback）。
+# Trusted reverse proxy peers (loopback only).
 #
-# OpenClaw 的 Portal 代理在本機以 loopback 連回白板，並帶 x-forwarded-* 轉送標頭；
-# 它已在 Gateway 端完成自己的 bearer 驗證（portal token），因此白板可信任這條路徑。
+# The OpenClaw Portal proxy connects back to the whiteboard over loopback and
+# adds the x-forwarded-* forwarding headers; it already performed its own
+# bearer authentication (portal token) on the Gateway side, so the whiteboard
+# can trust this path.
 #
-# 為什麼必須限定 loopback：白板同時以 Tailscale IP 對外提供服務，若無條件信任
-# x-forwarded-*，任何遠端客戶端都能自帶該標頭繞過白板權杖 —— 那是可被遠端
-# 觸發的認證繞過。只信任 loopback 對端送來的轉送標頭即無此風險
-# （能從本機發出請求者本來就擁有主機完整控制權）。
+# Why loopback only: the whiteboard also serves Tailscale IPs, so trusting
+# x-forwarded-* unconditionally would let any remote client send the header
+# itself and bypass the whiteboard token - an authentication bypass triggerable
+# from the remote network. Trusting forwarding headers only from loopback peers
+# removes that risk (whoever can send requests from the host already has full
+# control over it).
 TRUSTED_PROXY_PEERS = frozenset({"127.0.0.1", "::1"})
 
 
@@ -535,11 +610,14 @@ def _peer_is_trusted_proxy(request: Request) -> bool:
 
 
 def request_via_trusted_proxy(request: Request) -> bool:
-    """判斷請求是否經由本機可信反向代理（OpenClaw Portal）轉送。
+    """Whether the request was forwarded by the local trusted reverse proxy
+    (the OpenClaw Portal).
 
-    必須同時滿足：
-    1. TCP 對端是 loopback（代理就在本機，遠端無法直接連成 loopback）
-    2. 帶有 x-forwarded-host 與 x-forwarded-proto（OpenClaw Portal 轉送標頭）
+    Both conditions must hold:
+    1. The TCP peer is loopback (the proxy runs locally; a remote client can
+       never connect as loopback)
+    2. The request carries x-forwarded-host and x-forwarded-proto (the
+       OpenClaw Portal forwarding headers)
     """
     if not _peer_is_trusted_proxy(request):
         return False
@@ -550,24 +628,37 @@ def request_via_trusted_proxy(request: Request) -> bool:
 
 def require_auth(request: Request) -> None:
     if not BOARD_TOKEN:
-        raise HTTPException(503, "WHITEBOARD_TOKEN 未設定，服務尚未完成初始化")
+        raise _bilingual_detail(
+            503,
+            "WHITEBOARD_TOKEN 未設定，服務尚未完成初始化",
+            "WHITEBOARD_TOKEN is not set, the service is not initialized yet",
+        )
     token = extract_token(request)
     if token and safe_eq(token, BOARD_TOKEN):
         return
-    # 經由本機可信代理（OpenClaw Portal）轉送：Gateway 端已完成 bearer 驗證
+    # Forwarded by the local trusted proxy (OpenClaw Portal): the Gateway side
+    # already verified the bearer token.
     if request_via_trusted_proxy(request):
         return
-    raise HTTPException(401, "需要白板存取權杖")
+    raise _bilingual_detail(401, "需要白板存取權杖", "The whiteboard access token is required")
 
 
 # --------------------------------------------------------------------------
-# 喚醒 agent
+# Wake up the agent
 # --------------------------------------------------------------------------
 async def trigger_agent(message: str) -> Dict[str, Any]:
     if not HOOK_TOKEN:
-        return {"ok": False, "error": "OPENCLAW_HOOKS_TOKEN 未設定"}
+        return {
+            "ok": False,
+            "error": "OPENCLAW_HOOKS_TOKEN 未設定",
+            "error_en": "OPENCLAW_HOOKS_TOKEN is not set",
+        }
     if HTTP_CLIENT is None:
-        return {"ok": False, "error": "HTTP client 未初始化"}
+        return {
+            "ok": False,
+            "error": "HTTP client 未初始化",
+            "error_en": "The HTTP client is not initialized",
+        }
     url = f"{GATEWAY_URL}{HOOK_PATH}"
     headers = {
         "Authorization": f"Bearer {HOOK_TOKEN}",
@@ -577,16 +668,28 @@ async def trigger_agent(message: str) -> Dict[str, Any]:
     try:
         resp = await HTTP_CLIENT.post(url, headers=headers, json=payload, timeout=30.0)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        return {
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "error_en": f"{type(exc).__name__}: {exc}",
+        }
     try:
         detail = resp.json()
     except Exception:  # noqa: BLE001
         detail = {"raw": resp.text[:400]}
-    return {
+    result = {
         "ok": resp.status_code < 400,
         "status_code": resp.status_code,
         "detail": detail,
     }
+    if resp.status_code >= 400:
+        # Keep the raw detail inside the message so that the caller can still
+        # match on the original wording (for example "admission timeout").
+        result["error"] = "Gateway 回應 %d：%s" % (resp.status_code, detail)
+        # The English twin must stay English: the upstream body may be
+        # Chinese, so only the status code is carried over.
+        result["error_en"] = "The Gateway responded with HTTP %d" % resp.status_code
+    return result
 
 
 def compose_message(
@@ -616,13 +719,52 @@ def compose_message(
         + '{"task_id": "'
         + str(task_id)
         + '", "status": "done 或 failed", "summary": "<摘要>"}。'
-        + "此檔是白板服務判斷任務完成、並放行下一個排隊任務的唯一依據，務必寫入。",
+        + "此檔是白板服務判斷任務完成、並放行下一個排隊任務的唯一依據，務必寫入。"
+        + "若任務失敗（status 為 failed），請另外加上 "
+        + '"error": "<中文失敗原因>" 與 "error_en": "<English failure reason>" 兩個欄位。',
+        "",
+        "--- English ---",
+        f"Task id (task_id): {task_id}",
+        f"Whiteboard root directory: {DATA_DIR}",
+        f"Semantic topology file (read this first): {BOARD_TOPOLOGY_FILE}",
+        f"Whiteboard state file (write back to this one): {BOARD_STATE_FILE}",
+        f"User instruction: {prompt}",
+        "Currently selected element ids: "
+        + json.dumps(selected_ids, ensure_ascii=False),
+        "",
+        "Please use the whiteboard-collab skill; the rules are summarised below:",
+        "1. Read board_topology.json and board_state.json first, keep the existing "
+        "elements, and never clear the whole board.",
+        "2. Always build new elements with the generators of elements.py "
+        "(make_box_with_text / make_sticky / make_section / arrow); never write "
+        "raw JSON by hand.",
+        "3. [THE ONLY WRITE CHANNEL] Always write the changes as spec JSON, then "
+        "run "
+        + str(BASE_DIR / "scripts" / "apply_board.py")
+        + " --spec <spec path>. "
+        + "Never write board_state.json directly - a direct file write does not "
+        "take the cross-process lock and does not update elements_hash, so the "
+        "system treats it as an out-of-band edit and creates false conflicts for "
+        "every client.",
+        "4. When done, reply with a summary of this change (which elements were "
+        "added or modified).",
+        "5. [MANDATORY] When the task ends (whether it succeeded or failed), write "
+        + str(DATA_DIR)
+        + "/task_done.json with the content "
+        + '{"task_id": "'
+        + str(task_id)
+        + '", "status": "done or failed", "summary": "<summary>"}'
+        + ". This file is the only signal the whiteboard service uses to detect "
+        "the completion of the task and to release the next queued task, so it "
+        "must be written. If the task failed (the status is failed), also add "
+        'the two fields "error": "<the failure reason in Chinese>" and '
+        '"error_en": "<the failure reason in English>".',
     ]
     return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
-# 初始化
+# Initialization
 # --------------------------------------------------------------------------
 def init_default_files() -> None:
     for d in (DATA_DIR, SNAPSHOTS_DIR, TRASH_DIR, FRONTEND_DIR):
@@ -636,7 +778,9 @@ def init_default_files() -> None:
             120,
             340,
             120,
-            "OpenClaw 互動白板已就緒\n框選物件後，使用下方指令列與 AI 協作",
+            "OpenClaw 互動白板已就緒 / OpenClaw interactive whiteboard is ready\n"
+            "框選物件後，使用下方指令列與 AI 協作 / Select an object, then use "
+            "the command bar below to collaborate with the AI",
             background_color="#a5d8ff",
             stroke_color="#1971c2",
         )
@@ -652,8 +796,9 @@ def init_default_files() -> None:
         }
         write_json_atomic(BOARD_STATE_FILE, state)
 
-    # 指紋演算法升級後，把舊檔的 elements_hash 補齊（不 bump revision，
-    # 避免升級本身對所有用戶端製造假衝突）。
+    # After the fingerprint algorithm upgrade, backfill elements_hash on the
+    # old files (without bumping the revision, so that the upgrade itself does
+    # not create false conflicts for every client).
     try:
         boardio.migrate_hash_version(BOARD_STATE_FILE)
     except Exception:  # noqa: BLE001
@@ -668,9 +813,12 @@ def init_default_files() -> None:
     if not CANVAS_OUTPUT_FILE.exists():
         CANVAS_OUTPUT_FILE.write_text(
             "<!DOCTYPE html><html lang=\"zh-TW\"><head><meta charset=\"utf-8\">"
-            "<title>成品畫布</title></head><body style=\"font-family:sans-serif;padding:2rem\">"
-            "<h2>尚無轉換的成品畫布</h2>"
-            "<p>請先在 <a href=\"/board\">/board</a> 白板規劃大綱後點擊「一鍵轉成品」。</p>"
+            "<title>成品畫布 / Finished canvas</title></head>"
+            "<body style=\"font-family:sans-serif;padding:2rem\">"
+            "<h2>尚無轉換的成品畫布 / There is no finished canvas yet</h2>"
+            "<p>請先在 <a href=\"/board\">/board</a> 白板規劃大綱後點擊「一鍵轉成品」 / "
+            "Plan the outline on the /board whiteboard first, then click "
+            "\"convert to finished canvas\".</p>"
             "</body></html>",
             encoding="utf-8",
         )
@@ -689,7 +837,8 @@ async def lifespan(app: FastAPI):
         if job.get("id"):
             JOBS[job["id"]] = job
 
-    # 服務重啟後復原佇列：排隊中的任務不能遺失
+    # Restore the queue after a service restart: the queued tasks must not be
+    # lost.
     for job in list(JOBS.values()):
         if job.get("status") == "queued":
             QUEUE.append(
@@ -703,9 +852,11 @@ async def lifespan(app: FastAPI):
                 }
             )
         elif job.get("status") == "running":
-            # 重啟前的進行中任務已中斷，如實標記
+            # The in-flight task of the previous run was interrupted: mark it
+            # as failed honestly.
             job["status"] = "failed"
             job["error"] = "服務重啟，任務中斷"
+            job["error_en"] = "The service restarted, the task was interrupted"
     update_positions()
     save_jobs()
     watcher = asyncio.create_task(watch_tasks())
@@ -738,8 +889,14 @@ if ALLOWED_ORIGINS:
     )
 
 
+@app.exception_handler(BilingualDetail)
+async def _bilingual_detail_handler(_request: Request, exc: BilingualDetail) -> JSONResponse:
+    """Return the bilingual error body for a raised :class:`BilingualDetail`."""
+    return exc
+
+
 # --------------------------------------------------------------------------
-# Payload 模型
+# Payload models
 # --------------------------------------------------------------------------
 class SyncPayload(BaseModel):
     elements: List[Dict[str, Any]] = Field(default_factory=list)
@@ -747,11 +904,14 @@ class SyncPayload(BaseModel):
     viewport: Optional[Dict[str, Any]] = None
     selectedIds: List[str] = Field(default_factory=list)
     baseRevision: Optional[int] = None
-    # 新增的圖片檔案（fileId -> {id, mimeType, dataURL}）。
-    # 圖片元素本身只帶 fileId，實際資料要另外存 → 伺服器端檔案庫（filestore.py）。
-    # 不放在 appState：前端每次 sync 都會重送 appState，會把既有檔案清掉。
+    # The newly uploaded image files (fileId -> {id, mimeType, dataURL}).
+    # The image element itself only carries the fileId; the actual data is
+    # stored separately -> the server side file store (filestore.py).
+    # Not kept in appState: the frontend resends appState on every sync, which
+    # would drop the existing files.
     files: Optional[Dict[str, Any]] = None
-    # force=True 代表使用者明確要求以本機內容覆蓋
+    # force=True means the user explicitly asked to overwrite with the local
+    # content.
     force: bool = False
 
 
@@ -771,7 +931,7 @@ class CommentBatchPayload(BaseModel):
 
 
 # --------------------------------------------------------------------------
-# 路由
+# Routes
 # --------------------------------------------------------------------------
 @app.get("/api/health")
 async def health_check() -> Dict[str, Any]:
@@ -787,7 +947,7 @@ async def health_check() -> Dict[str, Any]:
 
 TOKEN_PAGE = """<!DOCTYPE html><html lang="zh-TW"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>白板存取權杖</title>
+<title>白板存取權杖 / Whiteboard access token</title>
 <style>
 body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f1f3f5}
 form{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.08);max-width:22rem}
@@ -795,10 +955,10 @@ input{width:100%;padding:.6rem;margin:.75rem 0;border:1px solid #ced4da;border-r
 button{width:100%;padding:.6rem;background:#1971c2;color:#fff;border:0;border-radius:6px;font-weight:600;cursor:pointer}
 </style></head><body>
 <form onsubmit="event.preventDefault();location.href='/board?token='+encodeURIComponent(this.t.value)">
-<h2>OpenClaw 互動白板</h2>
-<p style="color:#495057;font-size:.9rem">請輸入白板存取權杖</p>
-<input name="t" type="password" autofocus placeholder="存取權杖" autocomplete="off">
-<button type="submit">進入白板</button>
+<h2>OpenClaw 互動白板 / OpenClaw interactive whiteboard</h2>
+<p style="color:#495057;font-size:.9rem">請輸入白板存取權杖 / Please enter the whiteboard access token</p>
+<input name="t" type="password" autofocus placeholder="存取權杖 / Access token" autocomplete="off">
+<button type="submit">進入白板 / Enter the whiteboard</button>
 </form></body></html>"""
 
 
@@ -806,19 +966,25 @@ button{width:100%;padding:.6rem;background:#1971c2;color:#fff;border:0;border-ra
 async def serve_board(request: Request, token: Optional[str] = None) -> Response:
     if not BOARD_TOKEN:
         return HTMLResponse(
-            "<h1>服務尚未完成初始化</h1><p>WHITEBOARD_TOKEN 未設定。</p>",
+            "<h1>服務尚未完成初始化 / The service is not initialized yet</h1>"
+            "<p>WHITEBOARD_TOKEN 未設定 / WHITEBOARD_TOKEN is not set.</p>",
             status_code=503,
         )
     from_cookie = request.cookies.get("wb_token")
     authorized = safe_eq(token, BOARD_TOKEN) or safe_eq(from_cookie, BOARD_TOKEN)
     if not authorized and request_via_trusted_proxy(request):
-        # 經 OpenClaw Portal 轉送（Gateway 端已驗證 bearer）
+        # Forwarded by the OpenClaw Portal (the Gateway side already verified
+        # the bearer token).
         authorized = True
     if not authorized:
         return HTMLResponse(TOKEN_PAGE, status_code=401)
     board_file = FRONTEND_DIR / "board.html"
     if not board_file.exists():
-        raise HTTPException(404, "frontend/board.html 不存在")
+        raise _bilingual_detail(
+            404,
+            "frontend/board.html 不存在",
+            "frontend/board.html does not exist",
+        )
     resp = HTMLResponse(board_file.read_text(encoding="utf-8"))
     if token:
         resp.set_cookie(
@@ -835,12 +1001,21 @@ async def serve_board(request: Request, token: Optional[str] = None) -> Response
 @app.get("/canvas", response_class=HTMLResponse)
 async def serve_canvas(request: Request, token: Optional[str] = None) -> Response:
     if not BOARD_TOKEN:
-        raise HTTPException(503, "WHITEBOARD_TOKEN 未設定，服務尚未完成初始化")
+        raise _bilingual_detail(
+            503,
+            "WHITEBOARD_TOKEN 未設定，服務尚未完成初始化",
+            "WHITEBOARD_TOKEN is not set, the service is not initialized yet",
+        )
     if not safe_eq(token, BOARD_TOKEN):
-        # 未提供有效的 query token 時，退回 header / cookie 認證（不退化既有行為）
+        # Without a valid query token, fall back to the header / cookie
+        # authentication (no degradation of the existing behaviour).
         require_auth(request)
     if not CANVAS_OUTPUT_FILE.exists():
-        raise HTTPException(404, "尚無成品畫布")
+        raise _bilingual_detail(
+            404,
+            "尚無成品畫布",
+            "There is no finished canvas yet",
+        )
     resp = HTMLResponse(CANVAS_OUTPUT_FILE.read_text(encoding="utf-8"))
     if token:
         resp.set_cookie(
@@ -858,7 +1033,8 @@ async def serve_canvas(request: Request, token: Optional[str] = None) -> Respons
 async def get_board_state(request: Request) -> JSONResponse:
     require_auth(request)
     state = await run_in_threadpool(board_store.read)
-    # 只回傳仍被元素引用的圖片檔案（孤兒檔案不外傳）
+    # Only the image files that are still referenced by an element are returned
+    # (the orphan files are not exposed).
     files = await run_in_threadpool(
         filestore.read_files,
         excalidraw_io.referenced_file_ids(state.get("elements", [])),
@@ -885,12 +1061,15 @@ async def get_board_topology(request: Request) -> JSONResponse:
 
 @app.get("/api/board/portal-url")
 async def get_portal_url(request: Request) -> JSONResponse:
-    """現行 Control UI 入口網址（Portal 的隨機網址）。
+    """The current Control UI entry URL (the random Portal URL).
 
-    Portal 是 Gateway 的記憶體狀態：Gateway 重啟後 hostname/port/token 全部改變，
-    且 Gateway 端不落地保存（實測 ~/.openclaw 下無任何持久化 token）。
-    因此由自癒回合（scripts/wb_hook_portal_heal.py 觸發的 owner 回合）把當下的
-    完整網址寫到 data/portal_url.json，這裡讀出來供前端顯示與複製。
+    The Portal is the in-memory state of the Gateway: after a Gateway restart
+    the hostname, the port and the token all change, and the Gateway does not
+    persist them (there is no persistent token under ~/.openclaw in practice).
+    Therefore the self-healing round (the owner round triggered by
+    scripts/wb_hook_portal_heal.py) writes the current full URL to
+    data/portal_url.json, and this endpoint reads it back for the frontend to
+    display and copy.
     """
     require_auth(request)
     data = await run_in_threadpool(read_json, PORTAL_URL_FILE, {})
@@ -910,18 +1089,24 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
     require_auth(request)
     if payload.baseRevision is None:
         return JSONResponse(
-            {"ok": False, "error": "缺少 baseRevision（樂觀鎖必要欄位）"},
+            {"ok": False,
+             "error": "缺少 baseRevision（樂觀鎖必要欄位）",
+             "error_en": "baseRevision is missing (required by the optimistic lock)"},
             status_code=428,
         )
     if len(payload.elements) > MAX_ELEMENTS:
         return JSONResponse(
-            {"ok": False, "error": "元素數量超過上限（%d）" % MAX_ELEMENTS},
+            {"ok": False,
+             "error": "元素數量超過上限（%d）" % MAX_ELEMENTS,
+             "error_en": "The element count is over the limit (%d)" % MAX_ELEMENTS},
             status_code=413,
         )
     audit = None
     if payload.force:
-        # force 是「整份替換」：會永久蓋掉其他端與 AI 的元素。
-        # 覆蓋前先建立快照，並在狀態檔留下稽核紀錄，確保可回復、可追溯。
+        # force means a "whole replacement": it permanently overwrites the
+        # elements of the other clients and of the AI.
+        # A snapshot is taken before the overwrite, and an audit record is left
+        # in the state file, so the state stays recoverable and traceable.
         snapshot = await run_in_threadpool(take_snapshot)
         audit = {
             "at": now_iso(),
@@ -930,7 +1115,8 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
             "reason": "client force overwrite",
             "client_base_revision": payload.baseRevision,
         }
-    # 元素級合併的統計（給前端回應與除錯用）
+    # Statistics of the element level merge (for the frontend response and for
+    # debugging).
     merge_stats: Dict[str, Any] = {}
 
     def _merge_on_conflict(
@@ -938,14 +1124,17 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
         current: Dict[str, Any],
         incoming: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
-        """baseRevision 不符時，把客戶端變更併入伺服器現況。
+        """Merge the client changes into the server state on a baseRevision miss.
 
-        解決「兩人同時改不同元素 → 整份 409」的多人協作障礙：
-        合併以元素的 version 為準，只套用真的有變動的元素。
+        This solves the multi-user collaboration obstacle of "two people change
+        different elements at the same time -> a whole 409 for the client":
+        the merge is based on the version of the elements and only applies the
+        elements that really changed.
 
-        文字元素另外走字元級三方合併（textcrdt）：
-        以「雙方共同祖先」為基準合併字元，避免元素級 LWW
-        把只動了幾個字的一方整段蓋掉。
+        The text elements additionally go through a character level three way
+        merge (textcrdt): the characters are merged on the basis of the "common
+        ancestor of both sides", so that an element level LWW does not wipe out
+        the whole text of the side that only changed a few characters.
         """
         history = boardio.read_text_history(
             boardio.text_history_path(BOARD_STATE_FILE)
@@ -957,8 +1146,9 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
         return merged
 
     try:
-        # 「讀取 → 比對 baseRevision → 寫入」全部在跨行程鎖內完成
-        # （boardio.write_state），杜絕 TOCTOU 視窗。
+        # "read -> compare baseRevision -> write" all happens inside the
+        # cross-process lock (boardio.write_state), which closes the TOCTOU
+        # window.
         state = await run_in_threadpool(
             board_store.write,
             payload.elements,
@@ -976,22 +1166,33 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
                 "conflict": True,
                 "revision": exc.current_revision,
                 "error": "白板已被其他端更新，請重新載入",
+                "error_en": (
+                    "The whiteboard was updated by another client, "
+                    "please reload it"
+                ),
             },
             status_code=409,
         )
     except boardio.EmptySceneRefused as exc:
-        # 拒絕以空場景覆蓋非空白板（資料保護）。
-        # 前端若真的要把白板清空，請用「以本機內容覆蓋」（force）。
+        # Refuse to overwrite a non-empty board with an empty scene (data
+        # protection).
+        # If the frontend really has to clear the board, it has to use
+        # "overwrite with the local content" (force).
         return JSONResponse(
             {
                 "ok": False,
                 "conflict": True,
                 "revision": exc.current_revision,
                 "error": "拒絕以空場景覆蓋非空白板；請改用「以本機內容覆蓋」",
+                "error_en": (
+                    "Refusing to overwrite a non-empty board with an empty "
+                    "scene; use \"overwrite with the local content\" instead"
+                ),
             },
             status_code=409,
         )
-    # 圖片檔案持久化（元素只帶 fileId，資料存在伺服器端檔案庫）
+    # Persistence of the image files (the elements only carry the fileId, the
+    # data lives in the server side file store).
     file_stats: Dict[str, Any] = {}
     if payload.files:
         added_f, updated_f, file_errors = await run_in_threadpool(
@@ -1005,11 +1206,13 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
     await run_in_threadpool(rebuild_topology, state, payload.selectedIds)
     merged = bool(state.get("merged"))
     if file_stats:
-        # 讓前端知道哪些圖片已落地（避免重複上傳同一張圖）
+        # Let the frontend know which images are already stored (so that it
+        # does not upload the same image twice).
         state = dict(state)
         state["file_stats"] = file_stats
     if merged:
-        # 合併後伺服器端可能含有其他端的新元素 → 立即推播，讓其他端同步。
+        # After the merge the server side may hold the new elements of another
+        # client -> publish immediately so that the other clients sync.
         EVENT_BUS.publish(
             "board_updated",
             {"revision": state.get("revision"), "reason": "merged"},
@@ -1033,7 +1236,11 @@ async def ask_openclaw(request: Request, payload: AskPayload) -> JSONResponse:
     require_auth(request)
     prompt = (payload.prompt or "").strip()
     if not prompt:
-        raise HTTPException(400, "prompt 不可為空")
+        raise _bilingual_detail(
+            400,
+            "prompt 不可為空",
+            "The prompt must not be empty",
+        )
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
         await run_in_threadpool(take_snapshot)
@@ -1048,7 +1255,11 @@ async def ask_openclaw(request: Request, payload: AskPayload) -> JSONResponse:
 async def submit_board_comments(request: Request, payload: CommentBatchPayload) -> JSONResponse:
     require_auth(request)
     if not payload.comments:
-        raise HTTPException(400, "沒有可處理的評論")
+        raise _bilingual_detail(
+            400,
+            "沒有可處理的評論",
+            "There are no comments to process",
+        )
     queue_data = await run_in_threadpool(read_json, COMMENTS_QUEUE_FILE, {"queue": []})
     queue = queue_data.get("queue") or []
     for item in payload.comments:
@@ -1070,11 +1281,14 @@ async def submit_board_comments(request: Request, payload: CommentBatchPayload) 
         prompt = (
             f"請依序處理 comments_queue.json 中所有 status=pending 的評論（共 "
             f"{pending_count} 則），完成後把該筆評論 status 改為 done。"
+            f" / Please process all comments with status=pending in "
+            f"comments_queue.json one by one ({pending_count} in total), and "
+            f"set the status of each processed comment to done."
         )
         job = enqueue_task("comment", prompt, [])
         hook_result = await pump_queue()
     else:
-        job = new_job("comment", f"{pending_count} 則評論")
+        job = new_job("comment", f"{pending_count} 則評論 / {pending_count} comments")
         update_job(job, status="pending")
     return JSONResponse(
         {
@@ -1098,6 +1312,11 @@ async def export_board_to_canvas(request: Request) -> JSONResponse:
         "請依 board_topology.json 的分區、便利貼內容與箭頭流程順序，產生一份完整、美觀、"
         "具備互動篩選功能的單頁 HTML 成果報告，寫入 "
         f"{CANVAS_OUTPUT_FILE}。寫完後請在回覆中附上預覽網址。"
+        " / Please follow the sections, the sticky note contents and the arrow "
+        "flow order of board_topology.json to produce a complete and "
+        "beautiful single page HTML report with interactive filtering, and "
+        f"write it to {CANVAS_OUTPUT_FILE}. Attach the preview URL to your "
+        "reply when you are done."
     )
     job = enqueue_task("export", prompt, [])
     result = await pump_queue()
@@ -1118,29 +1337,40 @@ async def list_jobs(request: Request) -> JSONResponse:
 
 @app.get("/events")
 async def sse_events(request: Request) -> StreamingResponse:
-    # SSE 事件本文只有 mtime（不含白板內容），但仍需認證：
-    # 未認證的訂閱會洩漏白板活動時序，且每條連線都是一個背景輪詢任務。
+    # The body of an SSE event only carries the mtime (not the board content),
+    # but it still needs authentication: an unauthenticated subscription would
+    # leak the timing of the board activity, and every connection is a
+    # background polling task.
     require_auth(request)
     client_ip = request.client.host if request.client else "unknown"
     active = _SSE_CONNECTIONS.get(client_ip, 0)
     if active >= SSE_MAX_CONNECTIONS_PER_IP:
-        raise HTTPException(429, "事件連線數已達上限，請稍後再試")
+        raise _bilingual_detail(
+            429,
+            "事件連線數已達上限，請稍後再試",
+            "The number of event connections has reached the limit, "
+            "please try again later",
+        )
     _SSE_CONNECTIONS[client_ip] = active + 1
 
     released = False
 
     def _release_connection() -> None:
-        """釋放本 IP 的連線計數（冪等）。
+        """Release the connection count of this IP (idempotent).
 
-        釋放需要兩條路徑都接上，因為兩者各有失效情境：
+        The release needs both paths, because each of them has its own failure
+        scenario:
 
-        * generator 的 finally：只在 generator **曾被啟動**時才保證執行。
-          ASGI spec_version >= 2.4 且 client 在串流中途斷線時，
-          Starlette 會 raise ClientDisconnect() 直接跳過 background。
-        * BackgroundTask：Starlette 在 ASGI spec_version < 2.4 的路徑才保證
-          執行它（>= 2.4 的路徑在 ClientDisconnect 時會跳過）。
+        * the finally of the generator: it is only guaranteed to run when the
+          generator **has been started**. With an ASGI spec_version >= 2.4 and
+          a client that disconnects in the middle of the stream, Starlette
+          raises ClientDisconnect() and skips the background task.
+        * the BackgroundTask: Starlette only guarantees to run it on the
+          ASGI spec_version < 2.4 path (the >= 2.4 path skips it on a
+          ClientDisconnect).
 
-        因此兩邊都呼叫，並用 released 旗標保證只遞減一次。
+        Therefore both are called, and the released flag guarantees that the
+        counter is only decremented once.
         """
         nonlocal released
         if released:
@@ -1153,12 +1383,16 @@ async def sse_events(request: Request) -> StreamingResponse:
             _SSE_CONNECTIONS[client_ip] = remaining
 
     async def generator():
-        # 基準取「當前 mtime」，避免每次開頁都誤報一次 board_updated
+        # The baseline is the "current mtime", so that opening a page does not
+        # report a spurious board_updated event.
         last_board = _mtime(BOARD_STATE_FILE)
         last_canvas = _mtime(CANVAS_OUTPUT_FILE)
         last_beat = time.time()
-        # 訂閱事件匯流排：討論串更新、presence 游標等協作事件即時推送。
-        # mtime 輪詢仍保留（AI 改板是外部行程寫檔，沒有事件可發）。
+        # Subscription to the event bus: the thread updates and the presence
+        # cursors are pushed in real time.
+        # The mtime polling is kept as a fallback (an AI that edits the board
+        # is an external process that writes a file, so there is no event to
+        # publish).
         event_queue = EVENT_BUS.subscribe()
         try:
             while True:
@@ -1196,7 +1430,8 @@ async def sse_events(request: Request) -> StreamingResponse:
             pass
         finally:
             EVENT_BUS.unsubscribe(event_queue)
-            # 冪等釋放：與 BackgroundTask 共用同一個 released 旗標，誰先到算誰。
+            # Idempotent release: shares the same released flag with the
+            # BackgroundTask, whichever comes first wins.
             _release_connection()
 
     return StreamingResponse(
@@ -1214,13 +1449,17 @@ async def sse_events(request: Request) -> StreamingResponse:
 
 
 # --------------------------------------------------------------------------
-# 事件匯流排：讓「討論串更新」「presence 游標」即時推送到所有用戶端
+# Event bus: pushes the "thread update" and the "presence cursor" events to
+# every client in real time.
 #
-# 原本 SSE 只靠 mtime 輪詢偵測檔案變化，適合偵測 AI 改板（外部行程寫檔），
-# 但不適合低延遲的協作事件。因此保留 mtime 輪詢作為後備，另加一條事件佇列。
+# The SSE originally only relied on the mtime polling to detect a file change,
+# which suits the detection of an AI that edits the board (an external
+# process that writes a file) but not the low latency collaboration events.
+# Therefore the mtime polling is kept as a fallback and an event queue is
+# added next to it.
 # --------------------------------------------------------------------------
 class EventBus:
-    """極簡 asyncio 事件匯流排（多訂閱者、單一事件源）。"""
+    """A minimal asyncio event bus (many subscribers, a single event source)."""
 
     def __init__(self) -> None:
         self._subs = set()
@@ -1241,7 +1480,8 @@ class EventBus:
             try:
                 queue.put_nowait(msg)
             except asyncio.QueueFull:
-                # 慢客戶端：丟棄最舊一則再放新的一則，避免阻塞整個廣播
+                # Slow client: drop the oldest message and then insert the new
+                # one, so that the whole broadcast is not blocked.
                 try:
                     queue.get_nowait()
                     queue.put_nowait(msg)
@@ -1251,7 +1491,8 @@ class EventBus:
 
 EVENT_BUS = EventBus()
 
-# 在線狀態（presence）：游標位置與身分，僅存記憶體、不落地。
+# Presence (online state): the cursor position and the identity, kept in
+# memory only and never persisted to disk.
 PRESENCE: Dict[str, Dict[str, Any]] = {}
 PRESENCE_TTL_SEC = 30.0
 
@@ -1269,14 +1510,14 @@ def _presence_list() -> List[Dict[str, Any]]:
 
 
 def topology_to_markdown(topology: Dict[str, Any]) -> str:
-    """把語意拓撲轉成 Markdown 大綱（Module 6 匯出）。"""
-    lines: List[str] = ["# 白板大綱", ""]
+    """Turn the semantic topology into a Markdown outline (Module 6 export)."""
+    lines: List[str] = ["# 白板大綱 / Whiteboard outline", ""]
     sections = topology.get("sections") or []
     nodes = topology.get("nodes") or []
     connections = topology.get("connections") or []
     if sections:
         for sec in sections:
-            lines.append(f"## {sec.get('title') or '未命名分區'}")
+            lines.append(f"## {sec.get('title') or UNNAMED_SECTION}")
             lines.append("")
             bounds = sec.get("bounds") or [0, 0, 0, 0]
             bx, by, bw, bh = bounds
@@ -1295,7 +1536,7 @@ def topology_to_markdown(topology: Dict[str, Any]) -> str:
                 lines.append(f"- {text}")
         lines.append("")
     if connections:
-        lines.append("## 連結流程")
+        lines.append("## 連結流程 / Connection flow")
         lines.append("")
         id2text = {n.get("id"): (n.get("text") or "").strip() for n in nodes}
         for conn in connections:
@@ -1307,7 +1548,7 @@ def topology_to_markdown(topology: Dict[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------
-# 新增 payload 模型
+# New payload models
 # --------------------------------------------------------------------------
 class TemplatePayload(BaseModel):
     template_id: str
@@ -1360,7 +1601,7 @@ class PresencePayload(BaseModel):
 
 
 # --------------------------------------------------------------------------
-# Module 5：範本庫 + Markdown 轉圖
+# Module 5: the template library and the Markdown to image conversion
 # --------------------------------------------------------------------------
 class EmbedPayload(BaseModel):
     url: str
@@ -1372,10 +1613,12 @@ class EmbedPayload(BaseModel):
 
 @app.post("/api/board/embed")
 async def create_embed(request: Request, payload: EmbedPayload) -> JSONResponse:
-    """建立外部內容嵌入元素（YouTube／Figma／Vimeo）。
+    """Create an element that embeds external content (YouTube/Figma/Vimeo).
 
-    Excalidraw 0.17.6 原生支援 embeddable 型別：畫布上顯示灰色占位方塊，
-    點選後出現「Click to interact」，點擊即在元素內渲染 iframe。
+    Excalidraw 0.17.6 supports the embeddable type natively: a grey
+    placeholder box is drawn on the canvas, and after it is selected the
+    "Click to interact" hint appears; a click renders an iframe inside the
+    element.
     """
     require_auth(request)
     element = embeds.make_embed_element(
@@ -1389,7 +1632,11 @@ async def create_embed(request: Request, payload: EmbedPayload) -> JSONResponse:
     )
     if element is None:
         return JSONResponse(
-            {"ok": False, "error": "不支援的網址（僅支援 YouTube／Figma／Vimeo）"},
+            {"ok": False,
+             "error": "不支援的網址（僅支援 YouTube／Figma／Vimeo）",
+             "error_en": (
+                 "Unsupported URL (only YouTube/Figma/Vimeo are supported)"
+             )},
             status_code=400,
         )
     elements = normalize_elements([element])
@@ -1416,20 +1663,27 @@ class CodePayload(BaseModel):
 
 @app.post("/api/board/todo")
 async def create_todo(request: Request, payload: TodoPayload) -> JSONResponse:
-    """建立待辦清單（勾選框造型取自 Excalidraw Libraries 的 html-input-elements）。
+    """Create a todo list (the checkbox look comes from the Excalidraw
+    Libraries html-input-elements).
 
-    Excalidraw 0.17.6 沒有原生待辦／markdown 元素，因此以矩形 + 勾號線 + 文字組合。
+    Excalidraw 0.17.6 has no native todo/markdown element, so a rectangle, a
+    check mark line and a text element are combined instead.
     """
     require_auth(request)
     items = [str(i) for i in (payload.items or []) if str(i).strip()]
     if not items:
         return JSONResponse(
-            {"ok": False, "error": "至少需要一項待辦事項"},
+            {"ok": False,
+             "error": "至少需要一項待辦事項",
+             "error_en": "At least one todo item is required"},
             status_code=400,
         )
-    # make_id 是內容雜湊 → 同內容必得同 id；兩次建立相同待辦會產生重複 id，
-    # Excalidraw 會把後者改寫成隨機 id（AI 以 id upsert 就會命中不到）。
-    # 因此補一段隨機識別碼，確保每次呼叫都是全新 id。
+    # make_id is a content hash -> the same content always gives the same id;
+    # creating the same todo twice would therefore produce a duplicated id, and
+    # Excalidraw rewrites the latter into a random id (so the AI, which upserts
+    # by id, would not hit it).
+    # A random suffix is therefore appended, so that every call gets a brand
+    # new id.
     el_id = make_id("todo", os.urandom(4).hex())
     elements = blocks.make_todo_list(
         el_id, items, payload.x, payload.y, payload.width,
@@ -1443,14 +1697,17 @@ async def create_todo(request: Request, payload: TodoPayload) -> JSONResponse:
 
 @app.post("/api/board/code-block")
 async def create_code_block(request: Request, payload: CodePayload) -> JSONResponse:
-    """建立程式碼區塊（外框造型取自 Excalidraw Libraries 的 code-essentials）。
+    """Create a code block (the frame look comes from the Excalidraw Libraries
+    code-essentials).
 
-    文字使用 Excalidraw 的 Cascadia 等寬字體（fontFamily 3）。
+    The text uses the Excalidraw Cascadia monospace font (fontFamily 3).
     """
     require_auth(request)
     if not str(payload.code or "").strip():
         return JSONResponse(
-            {"ok": False, "error": "程式碼內容不可為空"},
+            {"ok": False,
+             "error": "程式碼內容不可為空",
+             "error_en": "The code content must not be empty"},
             status_code=400,
         )
     el_id = make_id("code", os.urandom(4).hex())
@@ -1476,7 +1733,11 @@ async def insert_template(request: Request, payload: TemplatePayload) -> JSONRes
     try:
         elements = templates.build_template(payload.template_id, payload.x, payload.y)
     except KeyError:
-        raise HTTPException(404, f"找不到範本：{payload.template_id}")
+        raise _bilingual_detail(
+            404,
+            f"找不到範本：{payload.template_id}",
+            f"Template not found: {payload.template_id}",
+        )
     elements = normalize_elements(elements)
     return JSONResponse({"ok": True, "elements": elements, "count": len(elements)})
 
@@ -1492,7 +1753,7 @@ async def insert_markdown(request: Request, payload: MarkdownPayload) -> JSONRes
 
 
 # --------------------------------------------------------------------------
-# Module 6：版本歷史（快照時間軸 + 還原）
+# Module 6: the version history (snapshot timeline + restore)
 # --------------------------------------------------------------------------
 SNAPSHOT_NAME_RE = __import__("re").compile(r"^board_\d{8}_\d{6}\.json$")
 
@@ -1536,21 +1797,39 @@ async def list_snapshots(request: Request) -> JSONResponse:
 @app.post("/api/board/snapshots/{name}/restore")
 async def restore_snapshot(request: Request, name: str) -> JSONResponse:
     require_auth(request)
-    # 只允許快照目錄內、且符合命名規則的檔名（防路徑穿越）
+    # Only the file names inside the snapshot directory that match the naming
+    # rule are allowed (path traversal protection).
     if not SNAPSHOT_NAME_RE.match(name):
-        raise HTTPException(400, "快照檔名格式不合法")
+        raise _bilingual_detail(
+            400,
+            "快照檔名格式不合法",
+            "The snapshot file name is not valid",
+        )
     path = (SNAPSHOTS_DIR / name).resolve()
     try:
         path.relative_to(SNAPSHOTS_DIR.resolve())
     except ValueError:
-        raise HTTPException(400, "快照檔名格式不合法")
+        raise _bilingual_detail(
+            400,
+            "快照檔名格式不合法",
+            "The snapshot file name is not valid",
+        )
     if not path.exists():
-        raise HTTPException(404, "找不到該快照")
+        raise _bilingual_detail(
+            404,
+            "找不到該快照",
+            "The snapshot was not found",
+        )
     data = read_json(path, {})
     elements = data.get("elements") if isinstance(data, dict) else None
     if not isinstance(elements, list):
-        raise HTTPException(422, "快照內容不合法")
-    # 還原前先建立當前狀態的快照 → 還原動作本身可逆
+        raise _bilingual_detail(
+            422,
+            "快照內容不合法",
+            "The snapshot content is not valid",
+        )
+    # A snapshot of the current state is taken before the restore -> the
+    # restore action itself is reversible.
     await run_in_threadpool(take_snapshot)
     state = await run_in_threadpool(
         board_store.write,
@@ -1569,7 +1848,7 @@ async def restore_snapshot(request: Request, name: str) -> JSONResponse:
 
 
 # --------------------------------------------------------------------------
-# Module 6：結構化匯出（JSON / Markdown）
+# Module 6: the structured exports (JSON / Markdown)
 # --------------------------------------------------------------------------
 @app.get("/api/board/export/json")
 async def export_json(request: Request) -> JSONResponse:
@@ -1588,11 +1867,13 @@ async def export_json(request: Request) -> JSONResponse:
 
 @app.get("/api/board/export/excalidraw")
 async def export_excalidraw(request: Request) -> Response:
-    """匯出 Excalidraw 原生檔（.excalidraw），可直接用 Excalidraw 開啟編輯。"""
+    """Export the native Excalidraw file (.excalidraw), which can be opened
+    and edited with Excalidraw directly."""
     require_auth(request)
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
-    # 圖片檔案要一起帶出去，否則匯出的檔案開啟後圖片是空的
+    # The image files have to be exported as well, otherwise the images of the
+    # exported file are empty.
     files = await run_in_threadpool(
         filestore.read_files,
         excalidraw_io.referenced_file_ids(state.get("elements", [])),
@@ -1613,24 +1894,40 @@ async def export_excalidraw(request: Request) -> Response:
 async def import_excalidraw(
     request: Request, payload: Dict[str, Any] = Body(default_factory=dict)
 ) -> JSONResponse:
-    """匯入 Excalidraw 原生檔（.excalidraw）。
+    """Import a native Excalidraw file (.excalidraw).
 
-    安全邊界：
-    - 只接受 JSON 物件；元素數量、檔案大小都有上限（excalidraw_io）。
-    - **只新增、不覆蓋**：既有元素一律保留；匯入元素的 id 會重新編號，
-      避免與畫布既有 id 撞號而把既有元素整個蓋掉（upsert 語意在此不適用）。
-    - 匯入內容平移到既有內容右側，避免疊在一起看不到。
+    Safety boundaries:
+    - Only a JSON object is accepted; the element count and the file size both
+      have an upper limit (excalidraw_io).
+    - **Only append, never overwrite**: the existing elements are always kept;
+      the ids of the imported elements are renumbered, so that they cannot
+      collide with the existing ids of the canvas and overwrite the existing
+      elements (the upsert semantics does not apply here).
+    - The imported content is shifted to the right of the existing content, so
+      that it does not overlap and become invisible.
     """
     require_auth(request)
     try:
         parsed = excalidraw_io.parse_native_file(payload)
     except excalidraw_io.NativeFileError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": str(exc),
+                "error_en": getattr(exc, "en", None) or str(exc),
+            },
+            status_code=400,
+        )
 
     elements = parsed["elements"]
     if not elements:
         return JSONResponse(
-            {"ok": False, "error": "檔案內沒有可匯入的元素"}, status_code=400
+            {
+                "ok": False,
+                "error": "檔案內沒有可匯入的元素",
+                "error_en": "The file contains no element to import",
+            },
+            status_code=400,
         )
 
     async with board_lock:
@@ -1641,27 +1938,36 @@ async def import_excalidraw(
                 {
                     "ok": False,
                     "error": "匯入後元素數量超過上限（%d）" % MAX_ELEMENTS,
+                    "error_en": (
+                        "The element count is over the limit after the import "
+                        "(%d)" % MAX_ELEMENTS
+                    ),
                 },
                 status_code=413,
             )
-        # 平移到既有內容右側，避免直接疊在既有元素上
+        # Shift to the right of the existing content, so that it does not land
+        # directly on top of the existing elements.
         dx, dy = _import_offset(existing, elements)
         elements = excalidraw_io.offset_elements(elements, dx, dy)
-        # id 重新編號 → 不可能覆蓋既有元素
+        # The ids are renumbered -> overwriting an existing element is
+        # impossible.
         elements = excalidraw_io.remap_ids(elements)
-        # 圖片檔案的 fileId 也要重新編號：
-        # 匯入檔的 fileId 可能與既有檔案庫撞號 → 撞號會讓畫布上原本的圖片變破圖。
+        # The fileIds of the image files have to be renumbered as well: the
+        # fileIds of the imported file may collide with the existing file
+        # store -> a collision would turn the images that are already on the
+        # canvas into broken images.
         elements, import_files = excalidraw_io.remap_file_ids(
             elements, parsed["files"]
         )
 
-        # 圖片檔案併入伺服器端檔案庫
+        # The image files are merged into the server side file store.
         added, updated, file_errors = await run_in_threadpool(
             filestore.merge_files, import_files, path=files_path()
         )
 
         def _merge(existing_list: List[Dict[str, Any]], _current: Dict[str, Any]):
-            # 既有元素一律保留，匯入內容附加在後
+            # The existing elements are always kept, the imported content is
+            # appended after them.
             return list(existing_list) + elements
 
         try:
@@ -1678,6 +1984,10 @@ async def import_excalidraw(
                     "conflict": True,
                     "revision": exc.current_revision,
                     "error": "白板已被其他端更新，請重新載入",
+                    "error_en": (
+                        "The whiteboard was updated by another client, "
+                        "please reload it"
+                    ),
                 },
                 status_code=409,
             )
@@ -1703,7 +2013,8 @@ async def import_excalidraw(
 def _import_offset(
     existing: List[Dict[str, Any]], incoming: List[Dict[str, Any]]
 ) -> Tuple[float, float]:
-    """算出匯入內容的平移量：放在既有內容右側、垂直對齊頂端。"""
+    """Compute the offset of the imported content: it is placed on the right
+    of the existing content and aligned with its top edge."""
     if not existing:
         return (0.0, 0.0)
     right = 0.0
@@ -1741,7 +2052,8 @@ async def export_markdown(request: Request) -> Response:
 
 
 # --------------------------------------------------------------------------
-# Module 4：畫布討論串（釘選評論、@提及、Resolve、表情、投票、倒數）
+# Module 4: the canvas discussions (pinned comments, @mentions, resolve,
+# reactions, votes, countdown)
 # --------------------------------------------------------------------------
 def _publish_discussions() -> None:
     EVENT_BUS.publish("discussions_updated", {"count": len(discussions.list_threads())})
@@ -1786,12 +2098,20 @@ async def post_discussion(request: Request, payload: DiscussionPayload) -> JSONR
 async def post_reply(request: Request, thread_id: str, payload: ReplyPayload) -> JSONResponse:
     require_auth(request)
     if not (payload.body or "").strip():
-        raise HTTPException(400, "回覆內容不可為空")
+        raise _bilingual_detail(
+            400,
+            "回覆內容不可為空",
+            "The reply body must not be empty",
+        )
     thread = await run_in_threadpool(
         discussions.add_reply, thread_id, payload.body, payload.author
     )
     if thread is None:
-        raise HTTPException(404, "找不到該討論串")
+        raise _bilingual_detail(
+            404,
+            "找不到該討論串",
+            "The discussion thread was not found",
+        )
     _publish_discussions()
     return JSONResponse({"ok": True, "thread": thread})
 
@@ -1803,7 +2123,11 @@ async def post_resolve(request: Request, thread_id: str) -> JSONResponse:
     status = "resolved" if (body or {}).get("status", "resolved") == "resolved" else "open"
     thread = await run_in_threadpool(discussions.set_status, thread_id, status)
     if thread is None:
-        raise HTTPException(404, "找不到該討論串")
+        raise _bilingual_detail(
+            404,
+            "找不到該討論串",
+            "The discussion thread was not found",
+        )
     _publish_discussions()
     return JSONResponse({"ok": True, "thread": thread})
 
@@ -1814,9 +2138,17 @@ async def post_react(request: Request, thread_id: str, payload: ReactionPayload)
     try:
         thread = await run_in_threadpool(discussions.toggle_reaction, thread_id, payload.emoji)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise _bilingual_detail(
+            400,
+            str(exc),
+            getattr(exc, "en", None) or str(exc),
+        )
     if thread is None:
-        raise HTTPException(404, "找不到該討論串")
+        raise _bilingual_detail(
+            404,
+            "找不到該討論串",
+            "The discussion thread was not found",
+        )
     _publish_discussions()
     return JSONResponse({"ok": True, "thread": thread})
 
@@ -1826,7 +2158,11 @@ async def post_vote(request: Request, thread_id: str, payload: VotePayload) -> J
     require_auth(request)
     thread = await run_in_threadpool(discussions.cast_vote, thread_id, payload.option)
     if thread is None:
-        raise HTTPException(404, "找不到該討論串")
+        raise _bilingual_detail(
+            404,
+            "找不到該討論串",
+            "The discussion thread was not found",
+        )
     _publish_discussions()
     return JSONResponse({"ok": True, "thread": thread})
 
@@ -1836,19 +2172,27 @@ async def remove_discussion(request: Request, thread_id: str) -> JSONResponse:
     require_auth(request)
     ok = await run_in_threadpool(discussions.delete_thread, thread_id)
     if not ok:
-        raise HTTPException(404, "找不到該討論串")
+        raise _bilingual_detail(
+            404,
+            "找不到該討論串",
+            "The discussion thread was not found",
+        )
     _publish_discussions()
     return JSONResponse({"ok": True})
 
 
 # --------------------------------------------------------------------------
-# Module 4：多人游標 presence（在線狀態）
+# Module 4: the multi user cursors, the presence (online state)
 # --------------------------------------------------------------------------
 @app.post("/api/board/presence")
 async def post_presence(request: Request, payload: PresencePayload) -> JSONResponse:
     require_auth(request)
     if not payload.client_id:
-        raise HTTPException(400, "缺少 client_id")
+        raise _bilingual_detail(
+            400,
+            "缺少 client_id",
+            "client_id is missing",
+        )
     now = time.time()
     PRESENCE[payload.client_id] = {
         "client_id": payload.client_id,
@@ -1872,14 +2216,14 @@ async def get_presence(request: Request) -> JSONResponse:
 
 
 # --------------------------------------------------------------------------
-# Module 3／5：網頁連結預覽卡片
+# Module 3/5: the web link preview cards
 # --------------------------------------------------------------------------
 class LinkPayload(BaseModel):
     url: str
 
 
 class PdfExportPayload(BaseModel):
-    # 每頁一張 JPEG（base64，可含 data URI 前綴）
+    # One JPEG per page (base64, it may carry a data URI prefix).
     pages: List[str] = Field(default_factory=list)
     filename: str = "whiteboard.pdf"
 
@@ -1890,52 +2234,96 @@ MAX_PDF_BYTES = 48 * 1024 * 1024
 
 @app.post("/api/board/link")
 async def preview_link(request: Request, payload: LinkPayload) -> JSONResponse:
-    """抓取網址並回傳預覽資訊（供前端產生預覽卡片）。
+    """Fetch a URL and return the preview information (for the frontend to
+    build a preview card).
 
-    安全：webcards 會做 SSRF 防護（僅 http/https、DNS 解析後拒絕內部位址、
-    手動處理重新導向並逐跳驗證、限制回應大小）。
+    Security: webcards implements the SSRF protection (http/https only, the
+    internal addresses are rejected after the DNS resolution, the redirects
+    are handled manually and validated hop by hop, the size of the response is
+    limited).
     """
     require_auth(request)
     try:
         card = await webcards.fetch_link_card(payload.url)
     except webcards.UnsafeUrl as exc:
-        raise HTTPException(400, f"不允許的網址：{exc}")
+        raise _bilingual_detail(
+            400,
+            f"不允許的網址：{exc}",
+            f"Disallowed URL: {getattr(exc, 'en', None) or exc}",
+        )
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(502, f"來源回應 {exc.response.status_code}")
+        raise _bilingual_detail(
+            502,
+            f"來源回應 {exc.response.status_code}",
+            f"The source responded with {exc.response.status_code}",
+        )
     except httpx.HTTPError as exc:
-        raise HTTPException(502, f"抓取失敗：{exc}")
+        raise _bilingual_detail(
+            502,
+            f"抓取失敗：{exc}",
+            f"The fetch failed: {exc}",
+        )
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise _bilingual_detail(
+            400,
+            str(exc),
+            getattr(exc, "en", None) or str(exc),
+        )
     return JSONResponse({"ok": True, "card": card})
 
 
 # --------------------------------------------------------------------------
-# Module 6：多頁 PDF 匯出（前端逐頁渲染 JPEG → 伺服器組 PDF）
+# Module 6: the multi page PDF export (the frontend renders a JPEG per page
+# -> the server assembles the PDF)
 # --------------------------------------------------------------------------
 @app.post("/api/board/export/pdf")
 async def export_pdf(request: Request, payload: PdfExportPayload) -> Response:
     require_auth(request)
     if not payload.pages:
-        raise HTTPException(400, "沒有可匯出的頁面")
+        raise _bilingual_detail(
+            400,
+            "沒有可匯出的頁面",
+            "There is no page to export",
+        )
     if len(payload.pages) > MAX_PDF_PAGES:
-        raise HTTPException(413, f"頁數超過上限（{MAX_PDF_PAGES}）")
+        raise _bilingual_detail(
+            413,
+            f"頁數超過上限（{MAX_PDF_PAGES}）",
+            f"The page count is over the limit ({MAX_PDF_PAGES})",
+        )
     jpegs: List[bytes] = []
     total = 0
     for raw in payload.pages:
         try:
             data = pdfwriter.decode_jpeg_payload(raw)
         except ValueError as exc:
-            raise HTTPException(400, str(exc))
+            raise _bilingual_detail(
+                400,
+                str(exc),
+                getattr(exc, "en", None) or str(exc),
+            )
         if not data.startswith(b"\xff\xd8\xff"):
-            raise HTTPException(400, "頁面必須是 JPEG")
+            raise _bilingual_detail(
+                400,
+                "頁面必須是 JPEG",
+                "The page must be a JPEG",
+            )
         total += len(data)
         if total > MAX_PDF_BYTES:
-            raise HTTPException(413, "匯出內容超過大小上限")
+            raise _bilingual_detail(
+                413,
+                "匯出內容超過大小上限",
+                "The exported content is over the size limit",
+            )
         jpegs.append(data)
     try:
         pdf = pdfwriter.build_pdf_from_jpegs(jpegs)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise _bilingual_detail(
+            400,
+            str(exc),
+            getattr(exc, "en", None) or str(exc),
+        )
     name = (payload.filename or "whiteboard.pdf").replace('"', "")
     if not name.lower().endswith(".pdf"):
         name += ".pdf"
@@ -1947,7 +2335,7 @@ async def export_pdf(request: Request, payload: PdfExportPayload) -> Response:
 
 
 # --------------------------------------------------------------------------
-# Module 3：PDF 展開成多頁圖片嵌入
+# Module 3: the PDF is expanded into multiple images and embedded
 # --------------------------------------------------------------------------
 class PdfImportPayload(BaseModel):
     data: str
@@ -1956,35 +2344,57 @@ class PdfImportPayload(BaseModel):
 
 @app.post("/api/board/pdf/import")
 async def import_pdf(request: Request, payload: PdfImportPayload) -> JSONResponse:
-    """把 PDF 逐頁轉成 PNG，回傳給前端當成圖片元素嵌入。
+    """Convert the PDF into a PNG per page and return them to the frontend as
+    image elements to embed.
 
-    安全性：大小與頁數上限、暫存目錄轉換後立即清除、不落地到資料目錄。
+    Safety: the size and the page count are limited, the temporary directory
+    is removed right after the conversion, and nothing is written to the data
+    directory.
     """
     require_auth(request)
     try:
         raw = pdfwriter.decode_jpeg_payload(payload.data)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise _bilingual_detail(
+            400,
+            str(exc),
+            getattr(exc, "en", None) or str(exc),
+        )
     try:
         pages = await run_in_threadpool(pdfimport.render_pdf_pages, raw, payload.dpi)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise _bilingual_detail(
+            400,
+            str(exc),
+            getattr(exc, "en", None) or str(exc),
+        )
     except subprocess.TimeoutExpired:
-        raise HTTPException(504, "PDF 轉檔逾時")
+        raise _bilingual_detail(
+            504,
+            "PDF 轉檔逾時",
+            "The PDF conversion timed out",
+        )
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(500, f"PDF 轉檔失敗：{exc}")
+        raise _bilingual_detail(
+            500,
+            f"PDF 轉檔失敗：{exc}",
+            f"The PDF conversion failed: {exc}",
+        )
     return JSONResponse({"ok": True, "pages": pages, "count": len(pages)})
 
 
 # --------------------------------------------------------------------------
-# Module 5：手繪草稿 → 標準幾何圖形
+# Module 5: a hand drawn sketch -> the standard geometric shapes
 # --------------------------------------------------------------------------
 @app.post("/api/board/sketch-to-shapes")
 async def sketch_to_shapes(request: Request) -> JSONResponse:
-    """分析畫布上的手繪元素，提出要換成的標準幾何圖形。
+    """Analyse the hand drawn elements of the canvas and propose the standard
+    geometric shapes they could be replaced with.
 
-    回傳「提案」而非直接改寫：前端先讓使用者預覽，套用後仍可復原
-    （原始 draw 元素會被標記刪除，版本快照也可還原）。
+    It returns a "proposal" instead of rewriting the canvas directly: the
+    frontend lets the user preview it first, and the change can still be
+    undone after it is applied (the original draw elements are marked as
+    deleted, and the version snapshots can restore them).
     """
     require_auth(request)
     async with board_lock:
@@ -2002,7 +2412,9 @@ async def sketch_to_shapes(request: Request) -> JSONResponse:
         boxes = sketch.sketch_to_shape_element(
             el,
             shape,
-            # 新 id 前綴：不可與原 draw 元素同 id，否則合併時會依版本判定而保留舊元素
+            # A new id prefix: it must not be the same id as the original draw
+            # element, otherwise the merge keeps the old element because of
+            # the version rule.
             make_box=lambda bid, x, y, w, h: rectangle(
                 "sk_" + str(bid), x, y, w, h, "#ffffff", "#495057", roundness=True
             ),
@@ -2031,7 +2443,8 @@ async def sketch_to_shapes(request: Request) -> JSONResponse:
 
 
 # --------------------------------------------------------------------------
-# Module 6：外部任務系統（Redmine / Jira）雙向連動
+# Module 6: the two way integration with the external issue trackers
+# (Redmine / Jira)
 # --------------------------------------------------------------------------
 class ExternalIssuePayload(BaseModel):
     source: str = "jira"
@@ -2041,22 +2454,33 @@ class ExternalIssuePayload(BaseModel):
 
 @app.post("/api/board/webhook/external")
 async def external_webhook(request: Request, payload: ExternalIssuePayload) -> JSONResponse:
-    """接收 Redmine / Jira 的 webhook，在白板上建立討論串。
+    """Receive the webhook of Redmine / Jira and create a discussion thread on
+    the board.
 
-    這是「外部 → 白板」的方向；「白板 → 外部」由 export/jira 與
-    export/redmine 產生 payload（不主動對外送出，避免未經授權的外部操作）。
+    This is the "external -> board" direction; the "board -> external"
+    direction is handled by export/jira and export/redmine, which produce a
+    payload (they do not send it out on their own, to avoid an unauthorised
+    external operation).
     """
     require_auth(request)
     source = (payload.source or "jira").lower()[:20]
     issue = payload.issue or {}
     key = str(issue.get("key") or issue.get("id") or "外部議題")[:64]
-    summary = str(issue.get("summary") or issue.get("subject") or "(無標題)")[:200]
+    summary = str(
+        issue.get("summary") or issue.get("subject") or "(無標題)"
+    )[:200]
     url = str(issue.get("url") or issue.get("self") or "")[:500]
-    body_lines = [f"來源：{source}", f"事件：{payload.event}", f"議題：{key}", "", summary]
+    body_lines = [
+        f"來源：{source} / Source: {source}",
+        f"事件：{payload.event} / Event: {payload.event}",
+        f"議題：{key} / Issue: {key}",
+        "",
+        summary,
+    ]
     if issue.get("status"):
-        body_lines.append(f"狀態：{issue['status']}")
+        body_lines.append(f"狀態：{issue['status']} / Status: {issue['status']}")
     if url:
-        body_lines.append(f"連結：{url}")
+        body_lines.append(f"連結：{url} / Link: {url}")
     thread = await run_in_threadpool(
         discussions.create_thread,
         title=f"[{source}] {summary}"[:200],
@@ -2076,7 +2500,8 @@ async def external_webhook(request: Request, payload: ExternalIssuePayload) -> J
 
 @app.get("/api/board/export/jira")
 async def export_jira(request: Request) -> JSONResponse:
-    """產生 Jira 建立議題用的 payload（不主動送出）。"""
+    """Produce the payload used to create a Jira issue (it is not sent out on
+    its own)."""
     require_auth(request)
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
@@ -2096,7 +2521,8 @@ async def export_jira(request: Request) -> JSONResponse:
 
 @app.get("/api/board/export/redmine")
 async def export_redmine(request: Request) -> JSONResponse:
-    """產生 Redmine 建立議題用的 payload（不主動送出）。"""
+    """Produce the payload used to create a Redmine issue (it is not sent out
+    on its own)."""
     require_auth(request)
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
@@ -2104,7 +2530,8 @@ async def export_redmine(request: Request) -> JSONResponse:
     markdown = topology_to_markdown(topology)
     payload = {
         "issue": {
-            "subject": "白板規劃（rev %s）" % state.get("revision", 0),
+            "subject": "白板規劃（rev %s）"
+                       % state.get("revision", 0),
             "description": markdown[:15000],
             "priority_id": 3,
             "notes": "由 OpenClaw 互動白板匯出",

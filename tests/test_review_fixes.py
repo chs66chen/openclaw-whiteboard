@@ -1,15 +1,15 @@
-"""複審回歸測試：P0-1 / P0-2 / P1-1 / P1-3 / P1-4 / P1-6 / P1-7 / P2-x。
+"""Review regression tests: P0-1 / P0-2 / P1-1 / P1-3 / P1-4 / P1-6 / P1-7 / P2-x.
 
-這些測試是為了讓「複審指出的缺陷」無法再次回歸：
-- P0-1  ask/export 回應必須有頂層 ok
-- P0-2  sync 的樂觀鎖不得有 TOCTOU（AI 的修改不能被靜默覆蓋）
-- P1-1  拓撲分區標題認領不得依賴元素順序
-- P1-3  SSE 端點必須認證
-- P1-4  無意義回寫不得 bump revision（自激迴圈）
-- P1-6  AI 端與伺服器必須共用同一把跨行程鎖與同一量測基準
-- P1-7  SSE 首次連線不得誤報 board_updated
-- P2-1  元素必須含 scale
-- P2-7  baseRevision 為必填
+These tests exist so that the defects pointed out by the reviews cannot regress again:
+- P0-1  the ask/export responses must carry a top-level ok
+- P0-2  the optimistic lock of sync must not have a TOCTOU (AI edits must not be silently overwritten)
+- P1-1  the topology section title claim must not depend on the element order
+- P1-3  the SSE endpoint must be authenticated
+- P1-4  a meaningless write-back must not bump the revision (self-triggering loop)
+- P1-6  the AI side and the server must share the same cross-process lock and the same measuring baseline
+- P1-7  the first SSE connection must not report board_updated by mistake
+- P2-1  elements must contain scale
+- P2-7  baseRevision is mandatory
 """
 from __future__ import annotations
 
@@ -58,14 +58,14 @@ def _client(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# P0-1：ask / export 回應必須含頂層 ok
+# P0-1: the ask / export responses must contain a top-level ok
 # ---------------------------------------------------------------------------
 def test_ask_response_has_top_level_ok(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
-        res = client.post("/api/board/ask", headers=AUTH, json={"prompt": "畫一張圖"})
+        res = client.post("/api/board/ask", headers=AUTH, json={"prompt": "draw a picture"})
         assert res.status_code == 200
         body = res.json()
-        assert body.get("ok") is True, "ask 回應缺少頂層 ok，前端會誤判失敗"
+        assert body.get("ok") is True, "the ask response is missing the top-level ok, the frontend would judge it as failed"
         assert "job" in body and "status" in body
 
 
@@ -81,28 +81,28 @@ def test_comment_response_has_top_level_ok(monkeypatch, tmp_path):
         res = client.post(
             "/api/board/comment",
             headers=AUTH,
-            json={"comments": [{"targetIds": ["x"], "prompt": "改一下"}], "executeNow": False},
+            json={"comments": [{"targetIds": ["x"], "prompt": "change it"}], "executeNow": False},
         )
         assert res.status_code == 200
         assert res.json().get("ok") is True
 
 
 # ---------------------------------------------------------------------------
-# P0-2：sync 不得有 TOCTOU，AI 的修改不能被靜默覆蓋
+# P0-2: sync must not have a TOCTOU, AI edits must not be silently overwritten
 # ---------------------------------------------------------------------------
 def test_sync_with_stale_revision_does_not_overwrite_ai_elements(monkeypatch, tmp_path):
-    """模擬：前端帶舊 baseRevision，期間 AI 改寫白板 → AI 元素必須完整保留。
+    """Simulate: the frontend sends a stale baseRevision while the AI rewrites the board -> the AI elements must survive intact.
 
-    機制已由「整份 409」改為「元素級合併」：不再擋下整個請求，
-    但**仍保證 AI 的元素不會被靜默覆蓋**（這才是這條測試的真正意圖）。
+    The mechanism changed from "reject the whole request with 409" to "element level merge": the
+    request is no longer blocked, but **the AI elements are still guaranteed not to be silently overwritten** (that is the real intent of this test).
     """
     with _client(monkeypatch, tmp_path) as client:
         state = client.get("/api/board/state", headers=AUTH).json()
         stale = state["revision"]
 
-        # AI 在另一行程寫入（走同一把跨行程鎖與同一份寫入程式碼）
+        # the AI writes from another process (through the same cross-process lock and the same write code)
         ai_box, ai_text = make_box_with_text(
-            "ai_box", "ai_text", 300, 300, 200, 100, "AI 寫的內容"
+            "ai_box", "ai_text", 300, 300, 200, 100, "content written by the AI"
         )
         boardio.write_state(
             [ai_box, ai_text],
@@ -125,7 +125,7 @@ def test_sync_with_stale_revision_does_not_overwrite_ai_elements(monkeypatch, tm
 
         after = client.get("/api/board/state", headers=AUTH).json()
         ids = {el["id"] for el in after["elements"]}
-        assert "ai_box" in ids, "AI 的元素被靜默覆蓋了（TOCTOU 未修）"
+        assert "ai_box" in ids, "the AI elements were silently overwritten (TOCTOU not fixed)"
         assert "ai_text" in ids
 
 
@@ -133,7 +133,7 @@ def test_write_state_raises_on_stale_base_revision(tmp_path):
     path = tmp_path / "board_state.json"
     boardio.write_state([], path=path)
     first = boardio.read_state(path)
-    boardio.write_state([], path=path)  # 內容相同 → 不 bump
+    boardio.write_state([], path=path)  # identical content -> no bump
     second = boardio.read_state(path)
     assert second["revision"] == first["revision"]
     try:
@@ -145,13 +145,13 @@ def test_write_state_raises_on_stale_base_revision(tmp_path):
     except boardio.RevisionConflict as exc:
         assert exc.current_revision == second["revision"]
     else:
-        raise AssertionError("過期 baseRevision 必須拋出 RevisionConflict")
+        raise AssertionError("a stale baseRevision must raise RevisionConflict")
 
 
 def test_write_state_noop_does_not_bump_revision(tmp_path):
-    """P1-4：內容未變更不得 bump revision / 重寫檔案（避免自激迴圈）。"""
+    """P1-4: unchanged content must not bump the revision / rewrite the file (avoids a self-triggering loop)."""
     path = tmp_path / "board_state.json"
-    box, text = make_box_with_text("b1", "t1", 0, 0, 200, 100, "內容")
+    box, text = make_box_with_text("b1", "t1", 0, 0, 200, 100, "content")
     boardio.write_state([box, text], path=path)
     state1 = boardio.read_state(path)
     mtime1 = path.stat().st_mtime_ns
@@ -160,15 +160,15 @@ def test_write_state_noop_does_not_bump_revision(tmp_path):
     boardio.write_state([box, text], path=path)
     state2 = boardio.read_state(path)
 
-    assert state2["revision"] == state1["revision"], "內容未變卻 bump 了 revision"
-    assert path.stat().st_mtime_ns == mtime1, "內容未變卻重寫了檔案"
+    assert state2["revision"] == state1["revision"], "the revision was bumped even though the content did not change"
+    assert path.stat().st_mtime_ns == mtime1, "the file was rewritten even though the content did not change"
 
 
 def test_canonical_hash_ignores_frontend_only_fields():
-    """前端補的 index / updated / version 等欄位不得造成指紋變化。"""
+    """Fields that only the frontend fills in, such as index / updated / version, must not change the fingerprint."""
     from elements import normalize_elements
 
-    box, text = make_box_with_text("b1", "t1", 0, 0, 200, 100, "內容")
+    box, text = make_box_with_text("b1", "t1", 0, 0, 200, 100, "content")
     base = normalize_elements([box, text])
     noisy = []
     for el in base:
@@ -182,7 +182,7 @@ def test_canonical_hash_ignores_frontend_only_fields():
 
 
 def test_read_state_detects_out_of_band_edit(tmp_path):
-    """有人繞過流程直接改檔 → 對外 revision 必須 +1，讓樂觀鎖察覺衝突。"""
+    """Someone edits the file out of band -> the external revision must be +1 so that the optimistic lock notices the conflict."""
     path = tmp_path / "board_state.json"
     boardio.write_state([], path=path)
     before = boardio.read_state(path)
@@ -200,17 +200,17 @@ def test_read_state_detects_out_of_band_edit(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# P1-6：AI 端（apply_board）與伺服器共用同一把跨行程鎖
+# P1-6: the AI side (apply_board) and the server share the same cross-process lock
 # ---------------------------------------------------------------------------
 def test_apply_board_and_server_share_the_same_lock(tmp_path):
-    """apply_board.py 必須走 boardio.write_state（同一把跨行程鎖）。"""
+    """apply_board.py must go through boardio.write_state (the same cross-process lock)."""
     src = (PROJECT / "scripts" / "apply_board.py").read_text(encoding="utf-8")
-    assert "boardio.write_state" in src, "AI 端寫入未走跨行程鎖的共用寫入路徑"
-    assert "write_json_atomic(server.BOARD_STATE_FILE" not in src, "AI 端仍繞過共用寫入路徑"
+    assert "boardio.write_state" in src, "the AI side does not write through the shared cross-process write path"
+    assert "write_json_atomic(server.BOARD_STATE_FILE" not in src, "the AI side still bypasses the shared write path"
 
 
 def test_cross_process_lock_serializes_writers(tmp_path):
-    """兩個行程同時寫入：revision 必須單調遞增且不遺失任何一方的元素。"""
+    """Two processes writing at the same time: the revision must increase monotonically and neither side may lose elements."""
     path = tmp_path / "board_state.json"
     boardio.write_state([], path=path)
 
@@ -231,19 +231,19 @@ def test_cross_process_lock_serializes_writers(tmp_path):
 
     final = boardio.read_state(path)
     ids = {el["id"] for el in final["elements"]}
-    # 初始寫入建立檔案（rev 1），兩個行程各成功提交一次（rev 2、rev 3）。
-    # 跨行程鎖保證序列化，故 revision 不得跳號或重複。
-    assert final["revision"] == 3, "revision 應為 3，實際 %s" % final["revision"]
-    # 語意變更（2026-11-25 資料遺失事故後）：
-    # 整份替換路徑不再靜默丟掉「未標記 isDeleted 就消失」的元素。
-    # 原斷言 len(ids) == 1 要求保留「整份替換會蓋掉另一方」這個危險行為，
-    # 也與本測試 docstring（「不遺失任何一方的元素」）互相矛盾。
-    # 現在的行為符合 docstring：兩個行程的元素都保留下來。
-    assert ids == {"proc_a", "proc_b"}, "兩個行程的元素都必須保留"
+    # the initial write creates the file (rev 1) and the two processes each commit once (rev 2, rev 3).
+    # the cross-process lock serialises them, so the revision must neither skip nor repeat.
+    assert final["revision"] == 3, "the revision should be 3, actually %s" % final["revision"]
+    # semantic change (after the 2026-11-25 data loss incident):
+    # the whole-replacement path no longer silently drops elements that "vanished without isDeleted".
+    # the original assertion len(ids) == 1 required keeping the dangerous behaviour that
+    # "a whole replacement overwrites the other side", and it also contradicted this test's
+    # docstring ("no side loses any element").
+    assert ids == {"proc_a", "proc_b"}, "the elements of both processes must be preserved"
 
 
 # ---------------------------------------------------------------------------
-# P1-1：拓撲標題認領不得依賴元素順序
+# P1-1: the topology title claim must not depend on the element order
 # ---------------------------------------------------------------------------
 def test_topology_title_claim_is_order_independent(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
@@ -268,11 +268,11 @@ def test_topology_title_claim_is_order_independent(monkeypatch, tmp_path):
         for topo in tops:
             assert topo["sections"][0]["title"] == "分區A"
             node_ids = [n["id"] for n in topo["nodes"]]
-            assert "secAt" not in node_ids, "分區標題重複出現在 nodes"
+            assert "secAt" not in node_ids, "the section title appears twice in nodes"
 
 
 # ---------------------------------------------------------------------------
-# P1-3：SSE 必須認證
+# P1-3: SSE must be authenticated
 # ---------------------------------------------------------------------------
 def test_sse_requires_auth(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
@@ -284,7 +284,7 @@ def test_sse_requires_auth(monkeypatch, tmp_path):
 # P2-1 / P2-7
 # ---------------------------------------------------------------------------
 def test_elements_include_scale():
-    box, text = make_box_with_text("b1", "t1", 0, 0, 200, 100, "內容")
+    box, text = make_box_with_text("b1", "t1", 0, 0, 200, 100, "content")
     for el in (box, text):
         assert "scale" in el
         assert el["scale"] == [1, 1]
@@ -297,7 +297,7 @@ def test_sync_requires_base_revision(monkeypatch, tmp_path):
             headers=AUTH,
             json={"elements": [], "selectedIds": []},
         )
-        assert res.status_code == 428, "缺少 baseRevision 應回 428"
+        assert res.status_code == 428, "a missing baseRevision must return 428"
 
 
 def test_sync_rejects_oversized_element_list(monkeypatch, tmp_path):
@@ -313,7 +313,7 @@ def test_sync_rejects_oversized_element_list(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# P1-2：setup_env 不得把權杖印到 stdout
+# P1-2: setup_env must not print the token to stdout
 # ---------------------------------------------------------------------------
 def test_setup_env_does_not_print_token():
     src = (PROJECT / "scripts" / "setup_env.py").read_text(encoding="utf-8")

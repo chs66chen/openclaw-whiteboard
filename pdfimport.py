@@ -1,11 +1,14 @@
-"""PDF 展開成多頁圖片（Module 3）。
+"""The expansion of a PDF into multiple page images (Module 3).
 
-用 poppler 的 @@pdftoppm@@ 把 PDF 逐頁轉成 PNG，再回傳給前端當成圖片元素嵌入。
+It uses the @@pdftoppm@@ of poppler to convert the PDF into a PNG per page,
+and then returns them to the frontend as the image elements to embed.
 
-安全考量：
-- 檔案大小上限（避免被塞爆記憶體／磁碟）。
-- 頁數上限（避免惡意 PDF 產生數千頁耗盡 CPU）。
-- 轉檔在暫存目錄進行，完成後立即清除（不落地到資料目錄）。
+The security considerations:
+- An upper limit of the file size (to avoid flooding the memory/the disk).
+- An upper limit of the number of pages (to avoid a malicious PDF that
+  produces thousands of pages and exhausts the CPU).
+- The conversion happens in a temporary directory, which is removed right
+  after it is done (nothing is written to the data directory).
 """
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ RENDER_TIMEOUT_SEC = 60
 
 
 def pdf_page_count(pdf_path: Path) -> int:
-    """讀取 PDF 頁數（pdfinfo）。"""
+    """Read the number of pages of the PDF (pdfinfo)."""
     try:
         out = subprocess.run(
             ["pdfinfo", str(pdf_path)],
@@ -43,11 +46,20 @@ def pdf_page_count(pdf_path: Path) -> int:
 
 
 def render_pdf_pages(pdf_bytes: bytes, dpi: int = DEFAULT_DPI) -> List[Dict[str, Any]]:
-    """把 PDF 逐頁轉成 PNG（回傳 data URL 與尺寸）。"""
+    """Convert the PDF into a PNG per page (returns the data URL and the
+    size)."""
     if len(pdf_bytes) > MAX_PDF_BYTES:
-        raise ValueError("PDF 超過大小上限（%d MB）" % (MAX_PDF_BYTES // (1024 * 1024)))
+        err = ValueError(
+            "PDF 超過大小上限（%d MB）" % (MAX_PDF_BYTES // (1024 * 1024))
+        )
+        err.en = "The PDF is over the size limit (%d MB)" % (
+            MAX_PDF_BYTES // (1024 * 1024)
+        )
+        raise err
     if not pdf_bytes.startswith(b"%PDF"):
-        raise ValueError("不是有效的 PDF 檔案")
+        err = ValueError("不是有效的 PDF 檔案")
+        err.en = "This is not a valid PDF file"
+        raise err
 
     workdir = Path(tempfile.mkdtemp(prefix="wb_pdf_"))
     try:
@@ -56,9 +68,15 @@ def render_pdf_pages(pdf_bytes: bytes, dpi: int = DEFAULT_DPI) -> List[Dict[str,
 
         pages = pdf_page_count(pdf_path)
         if pages <= 0:
-            raise ValueError("無法讀取 PDF 頁數")
+            err = ValueError("無法讀取 PDF 頁數")
+            err.en = "The number of pages of the PDF could not be read"
+            raise err
         if pages > MAX_PDF_PAGES:
-            raise ValueError("PDF 頁數超過上限（%d）" % MAX_PDF_PAGES)
+            err = ValueError("PDF 頁數超過上限（%d）" % MAX_PDF_PAGES)
+            err.en = "The number of pages of the PDF is over the limit (%d)" % (
+                MAX_PDF_PAGES
+            )
+            raise err
 
         dpi = max(60, min(int(dpi or DEFAULT_DPI), 200))
         prefix = workdir / "page"
@@ -69,9 +87,14 @@ def render_pdf_pages(pdf_bytes: bytes, dpi: int = DEFAULT_DPI) -> List[Dict[str,
             check=False,
         )
         if proc.returncode != 0:
-            raise ValueError(
+            err = ValueError(
                 "PDF 轉檔失敗：" + proc.stderr.decode("utf-8", errors="replace")[:200]
             )
+            err.en = (
+                "The PDF conversion failed: "
+                + proc.stderr.decode("utf-8", errors="replace")[:200]
+            )
+            raise err
 
         out: List[Dict[str, Any]] = []
         for idx, png in enumerate(sorted(workdir.glob("page-*.png")), start=1):
@@ -87,14 +110,16 @@ def render_pdf_pages(pdf_bytes: bytes, dpi: int = DEFAULT_DPI) -> List[Dict[str,
                 "mime": "image/png",
             })
         if not out:
-            raise ValueError("PDF 沒有可轉換的頁面")
+            err = ValueError("PDF 沒有可轉換的頁面")
+            err.en = "The PDF has no page that can be converted"
+            raise err
         return out
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
 def _png_size(data: bytes) -> tuple:
-    """從 PNG 檔頭讀出寬高（IHDR）。"""
+    """Read the width and the height out of the header of the PNG (IHDR)."""
     if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
         return (0, 0)
     width = int.from_bytes(data[16:20], "big")

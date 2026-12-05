@@ -1,4 +1,4 @@
-"""server.py 整合測試：revision 樂觀鎖、拓撲重建、認證。"""
+"""Integration tests of server.py: the revision optimistic lock, the topology rebuild, the authentication."""
 from __future__ import annotations
 
 import pytest
@@ -79,7 +79,7 @@ def test_sync_accepts_matching_revision(monkeypatch, tmp_path):
         assert res.status_code == 200
         body = res.json()
         assert body["ok"] is True
-        # 內容未變更 → 不 bump revision（修掉無意義回寫迴圈）
+        # the content did not change -> no revision bump (this fixes the meaningless write back loop)
         assert body["revision"] == rev
 
 
@@ -106,10 +106,10 @@ def test_sync_with_changed_content_bumps_revision(monkeypatch, tmp_path):
 
 
 def test_sync_with_stale_revision_merges_without_data_loss(monkeypatch, tmp_path):
-    """過期的 baseRevision 改為「元素級合併」，而不是整份 409。
+    """A stale baseRevision is now an "element level merge" instead of a whole 409.
 
-    理由：整份 409 讓「兩人同時改不同元素」完全不可用（第二個送出必失敗）。
-    合併以元素 version 為準，既保留雙方變更，也不會丟掉伺服器端既有元素。
+    Reason: a whole 409 makes "two people changing different elements" completely unusable (the second send always fails).
+    The merge is based on the element version, it keeps both sides and does not lose the existing server side elements.
     """
     with _client(monkeypatch, tmp_path) as client:
         state = client.get("/api/board/state", headers=AUTH).json()
@@ -130,12 +130,12 @@ def test_sync_with_stale_revision_merges_without_data_loss(monkeypatch, tmp_path
         assert body["merged"] is True
         after = client.get("/api/board/state", headers=AUTH).json()
         after_ids = {el["id"] for el in after["elements"]}
-        assert before_ids <= after_ids, "合併不得遺失伺服器端既有元素"
-        assert after["revision"] >= rev, "revision 不得倒退"
+        assert before_ids <= after_ids, "the merge must not lose the existing server side elements"
+        assert after["revision"] >= rev, "the revision must not go backwards"
 
 
 def test_write_state_still_raises_on_stale_base_revision(tmp_path):
-    """底層 write_state 仍維持嚴格語意（無合併策略時拋 RevisionConflict）。"""
+    """The underlying write_state still keeps the strict semantics (it raises RevisionConflict when there is no merge strategy)."""
     import boardio as _boardio
 
     path = tmp_path / "board_state.json"
@@ -146,7 +146,7 @@ def test_write_state_still_raises_on_stale_base_revision(tmp_path):
 
 
 def test_sync_without_base_revision_is_rejected(monkeypatch, tmp_path):
-    """baseRevision 為必填：缺少版本號的請求不得無條件覆寫整張白板。"""
+    """baseRevision is mandatory: a request without a version must not unconditionally overwrite the whole board."""
     with _client(monkeypatch, tmp_path) as client:
         state = client.get("/api/board/state", headers=AUTH).json()
         res = client.post(

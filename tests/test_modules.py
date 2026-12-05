@@ -1,10 +1,10 @@
-"""六大模組新增功能的回歸測試（Module 1／4／5／6）。
+"""Regression tests for the new features of the six modules (Module 1 / 4 / 5 / 6).
 
-涵蓋：
-- Module 5：範本庫（唯一 id、元素完整性）與 Markdown → 元素轉換
-- Module 4：討論串資料模型（CRUD、@提及、投票、倒數、表情）與 presence
-- Module 6：版本快照清單／還原、JSON／Markdown 匯出
-- 所有新增端點都必須要求白板權杖（未認證一律 401）
+Covered:
+- Module 5: the template library (unique ids, element integrity) and the Markdown -> element conversion
+- Module 4: the discussion thread data model (CRUD, @mentions, votes, countdowns, reactions) and presence
+- Module 6: the version snapshot list / restore and the JSON / Markdown export
+- every new endpoint must require the whiteboard token (unauthenticated is always 401)
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 AUTH = {"Authorization": "Bearer unit-test-token"}
 
 def current_revision(client) -> int:
-    """目前白板 revision（同步必須帶對的 baseRevision，否則會 409）。"""
+    """The current whiteboard revision (a sync must carry the right baseRevision, otherwise it gets a 409)."""
     res = client.get("/api/board/state", headers=AUTH)
     return int(res.json().get("revision") or 0)
 
@@ -60,7 +60,7 @@ def _client(monkeypatch, tmp_path):
     return TestClient(server.app, client=("127.0.0.1", 40000))
 
 
-# ══════════════════ Module 5：範本庫 ══════════════════
+# ================== Module 5: the template library ==================
 def test_template_catalog_lists_all_templates():
     catalog = templates.template_catalog()
     assert len(catalog) >= 6
@@ -72,26 +72,26 @@ def test_template_catalog_lists_all_templates():
 
 @pytest.mark.parametrize("tpl_id", templates.TEMPLATE_IDS)
 def test_every_template_has_unique_ids(tpl_id):
-    """元素 id 必須唯一。
+    """The element ids must be unique.
 
-    實測缺陷：只用毫秒時間戳時，同一毫秒內產生的多個元素會拿到同一個 id，
-    後者覆蓋前者（流程圖 5 個節點只留下 1 個，文字全變成「結束」）。
+    Measured defect: with a millisecond timestamp only, several elements created within the same
+    millisecond get the same id and the later one overwrites the earlier one (a 5 node flowchart keeps only 1 node).
     """
     els = templates.build_template(tpl_id, 0, 0)
     ids = [e["id"] for e in els]
-    assert len(ids) == len(set(ids)), f"{tpl_id} 有重複 id"
+    assert len(ids) == len(set(ids)), f"{tpl_id} has duplicate ids"
     assert len(els) > 1
 
 
 @pytest.mark.parametrize("tpl_id", templates.TEMPLATE_IDS)
 def test_every_template_has_readable_text(tpl_id):
-    """每個範本都要有可讀文字（否則會重演「方塊是空的」）。"""
+    """Every template must have readable text (otherwise the "empty box" regression repeats)."""
     els = templates.build_template(tpl_id, 0, 0)
     texts = [e for e in els if e.get("type") == "text" and e.get("text")]
-    assert texts, f"{tpl_id} 沒有文字元素"
+    assert texts, f"{tpl_id} has no text element"
     for el in texts:
-        assert el.get("lineHeight") == 1.25, "lineHeight 必須是比例"
-        assert el.get("originalText"), "originalText 必須保留原始內容"
+        assert el.get("lineHeight") == 1.25, "lineHeight must be a ratio"
+        assert el.get("originalText"), "originalText must keep the original content"
 
 
 def test_template_normalizes_into_renderable_elements():
@@ -106,17 +106,17 @@ def test_template_normalizes_into_renderable_elements():
 def test_flowchart_starts_and_ends_with_ellipse():
     els = templates.build_template("flowchart", 0, 0)
     ellipses = [e for e in els if e.get("type") == "ellipse"]
-    assert len(ellipses) == 2, "流程圖的開始與結束應為橢圓"
+    assert len(ellipses) == 2, "the start and the end of the flowchart must be ellipses"
     diamonds = [e for e in els if e.get("type") == "rectangle" and e.get("roundness") is None]
-    assert diamonds, "流程圖的判斷節點應是菱形"
+    assert diamonds, "the decision node of the flowchart must be a diamond"
 
 
-# ══════════════════ Module 5：Markdown → 元素 ══════════════════
+# ================== Module 5: Markdown -> elements ==================
 def test_markdown_heading_todo_bullet_and_code():
     md = "# 標題\n\n- [ ] 待辦一\n- [x] 完成\n- 一般項目\n\n\u0060\u0060\u0060python\nprint(1)\n\u0060\u0060\u0060"
     els = templates.markdown_to_elements(md, 0, 0)
     kinds = [e.get("type") for e in els]
-    assert "rectangle" in kinds, "程式碼區塊應有深色底矩形"
+    assert "rectangle" in kinds, "the code block must have a dark background rectangle"
     texts = [e.get("text") or "" for e in els if e.get("type") == "text"]
     joined = "\n".join(texts)
     assert "標題" in joined
@@ -124,29 +124,29 @@ def test_markdown_heading_todo_bullet_and_code():
     assert "[x] 完成" in joined
     assert "print(1)" in joined
     code = [e for e in els if e.get("type") == "text" and e.get("fontFamily") == 3]
-    assert code, "程式碼應使用等寬字型（fontFamily 3）"
+    assert code, "the code must use a monospace font (fontFamily 3)"
 
 
 def test_markdown_ids_are_unique():
-    md = "\n".join(["- 項目 %d" % i for i in range(30)])
+    md = "\n".join(["- item %d" % i for i in range(30)])
     els = templates.markdown_to_elements(md, 0, 0)
     ids = [e["id"] for e in els]
     assert len(ids) == len(set(ids))
 
 
-# ══════════════════ Module 4：討論串 ══════════════════
+# ================== Module 4: discussion threads ==================
 def test_discussion_crud_and_features(monkeypatch, tmp_path):
     _patch_paths(monkeypatch, tmp_path)
     thread = discussions.create_thread(
-        title="要更新",
-        body="請 @OpenClaw 確認",
-        author="使用者",
+        title="needs an update",
+        body="please @OpenClaw confirm",
+        author="the user",
         x=10.0,
         y=20.0,
-        vote={"question": "用哪個？", "options": ["A", "B"], "counts": {}},
+        vote={"question": "which one?", "options": ["A", "B"], "counts": {}},
         timer_seconds=300,
     )
-    assert thread["mentions"] == ["OpenClaw"], "應自動解析 @提及"
+    assert thread["mentions"] == ["OpenClaw"], "the @mentions must be parsed automatically"
     assert thread["status"] == "open"
     assert thread["timer_remaining"] > 0
     assert thread["vote"]["options"] == ["A", "B"]
@@ -154,12 +154,12 @@ def test_discussion_crud_and_features(monkeypatch, tmp_path):
     listed = discussions.list_threads()
     assert len(listed) == 1
 
-    replied = discussions.add_reply(thread["id"], "收到", "OpenClaw")
+    replied = discussions.add_reply(thread["id"], "got it", "OpenClaw")
     assert replied["reply_count"] == 1
 
     reacted = discussions.toggle_reaction(thread["id"], "👍")
     assert reacted["reactions"]["👍"] == 1
-    # 再按一次 → 取消
+    # press it again -> cancel
     assert discussions.toggle_reaction(thread["id"], "👍")["reactions"]["👍"] == 0
 
     voted = discussions.cast_vote(thread["id"], "A")
@@ -187,7 +187,7 @@ def test_discussion_mentions_are_deduplicated():
 
 
 def test_discussion_treats_external_fields_safely(monkeypatch, tmp_path):
-    """外部塞入的任意欄位不得進入資料模型。"""
+    """Arbitrary fields injected from outside must not enter the data model."""
     _patch_paths(monkeypatch, tmp_path)
     thread = discussions.create_thread(title="t", body="b")
     data = discussions._read_raw()
@@ -199,9 +199,9 @@ def test_discussion_treats_external_fields_safely(monkeypatch, tmp_path):
     assert "💣" not in (again.get("reactions") or {})
 
 
-# ══════════════════ API 端點 ══════════════════
+# ================== API endpoints ==================
 def test_new_endpoints_require_auth(monkeypatch, tmp_path):
-    """所有新增端點未認證一律 401（安全邊界不得放寬）。"""
+    """Every new endpoint answers 401 when unauthenticated (the security boundary must not be relaxed)."""
     with _client(monkeypatch, tmp_path) as client:
         for method, path in [
             ("get", "/api/board/templates"),
@@ -212,7 +212,7 @@ def test_new_endpoints_require_auth(monkeypatch, tmp_path):
             ("get", "/api/board/presence"),
         ]:
             res = getattr(client, method)(path)
-            assert res.status_code == 401, f"{path} 未認證應為 401"
+            assert res.status_code == 401, f"{path} must be 401 when unauthenticated"
         res = client.post("/api/board/template", json={"template_id": "swot"})
         assert res.status_code == 401
         res = client.post("/api/board/markdown", json={"markdown": "# x"})
@@ -242,7 +242,7 @@ def test_template_endpoint_unknown_id_404(monkeypatch, tmp_path):
 
 def test_snapshots_list_and_restore(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
-        # 先寫入兩個元素並建立快照
+        # write two elements first and create a snapshot
         res = client.post(
             "/api/board/sync",
             json={
@@ -254,7 +254,7 @@ def test_snapshots_list_and_restore(monkeypatch, tmp_path):
             headers=AUTH,
         )
         assert res.status_code == 200, res.text
-        # 製造第二個狀態
+        # create a second state
         res = client.post(
             "/api/board/sync",
             json={"elements": [], "baseRevision": res.json()["revision"], "force": True},
@@ -276,7 +276,7 @@ def test_snapshot_restore_rejects_path_traversal(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
         for bad in ["../board_state.json", "board_x.json", "..%2Fboard_state.json"]:
             res = client.post(f"/api/board/snapshots/{bad}/restore", headers=AUTH)
-            assert res.status_code in (400, 404), f"{bad} 應被拒絕"
+            assert res.status_code in (400, 404), f"{bad} must be rejected"
 
 
 def test_export_json_and_markdown(monkeypatch, tmp_path):
@@ -308,7 +308,7 @@ def test_discussion_api_flow(monkeypatch, tmp_path):
             "/api/board/discussions",
             json={
                 "title": "T",
-                "body": "請 @OpenClaw 看",
+                "body": "please @OpenClaw take a look",
                 "x": 5,
                 "y": 6,
                 "vote_question": "Q",
@@ -342,7 +342,7 @@ def test_presence_endpoint_tracks_clients(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
         res = client.post(
             "/api/board/presence",
-            json={"client_id": "c1", "name": "使用者", "x": 3, "y": 4},
+            json={"client_id": "c1", "name": "the user", "x": 3, "y": 4},
             headers=AUTH,
         )
         assert res.status_code == 200
@@ -352,7 +352,7 @@ def test_presence_endpoint_tracks_clients(monkeypatch, tmp_path):
 
 
 def test_frontend_exposes_module_features():
-    """前端必須真的提供這些功能（按鈕與處理器存在）。"""
+    """The frontend must really provide these features (the buttons and handlers exist)."""
     html = (PROJECT / "frontend" / "board.html").read_text(encoding="utf-8")
     for marker in [
         "縮放至適合畫面",
@@ -373,4 +373,4 @@ def test_frontend_exposes_module_features():
         "XMLSerializer",
         "restoreElementsSafe",
     ]:
-        assert marker in html, f"前端缺少 {marker}"
+        assert marker in html, f"the frontend is missing {marker}"

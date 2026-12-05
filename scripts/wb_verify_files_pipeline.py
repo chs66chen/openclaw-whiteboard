@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""決定性驗證：圖片檔案（files）在白板前端的完整管線。
+"""Deterministic verification: the full pipeline of image files in the whiteboard frontend.
 
-0.17.6 bundle 實測 + 像素級驗證所得：
-- 二進位檔存在獨立的 this.files；updateScene 忽略 files
-- 寫入唯一途徑 api.addFiles([...])；讀出 api.getFiles()
-- exportToCanvas 的 files 是選項物件的頂層鍵（不帶 → 圖片整個被丟掉）
+Measured on the 0.17.6 bundle + verified at the pixel level:
+- the binary files live in a separate this.files; updateScene ignores files
+- the only write path is api.addFiles([...]) and the read path is api.getFiles()
+- the files of exportToCanvas are a top-level key of the options object
+  (without them the image is dropped entirely)
 
-驗證：
-1. getFiles() 的 dataURL 型別（決定 sync 能否上傳）
-2. 插入圖片 → sync 上傳 → 伺服器端檔案庫真的有檔案
-3. 重載頁面 → 圖片元素仍在、getFiles() 仍有內容（不是破圖）
-4. PNG 匯出含圖片（像素級：數紅像素）
+Checks:
+1. the dataURL type returned by getFiles() (it decides whether sync can upload)
+2. insert an image -> sync uploads it -> the server-side file store really
+   holds the file
+3. reload the page -> the image element is still there and getFiles() still
+   has the content (not a broken image)
+4. the PNG export contains the image (pixel level: count the red pixels)
 
-用法：wb_verify_files_pipeline.py <base_url> <token>
+Usage: wb_verify_files_pipeline.py <base_url> <token>
 """
 from __future__ import annotations
 
@@ -108,13 +111,13 @@ async def main() -> int:
                     ready = False
                 if ready:
                     break
-            check("白板頁載入完成", bool(ready))
+            check("白板頁載入完成 (the whiteboard page finished loading)", bool(ready))
             if not ready:
                 return 1
             await asyncio.sleep(4)
 
             print()
-            print("== 探測：getFiles() 資料形狀 ==")
+            print("== 探測：getFiles() 資料形狀 (probe: the shape of the getFiles() data) ==")
             probe = await evaluate(
                 session,
                 """(() => {
@@ -135,13 +138,13 @@ async def main() -> int:
                 })()""" % RED_PNG,
             )
             print("   ", json.dumps(probe, ensure_ascii=False))
-            check("api.addFiles 存在（0.17.6 唯一寫入途徑）",
+            check("api.addFiles 存在（0.17.6 唯一寫入途徑）(api.addFiles exists, the only write path in 0.17.6)",
                   bool(probe.get("hasAddFiles")), probe)
-            check("getFiles() 的 dataURL 是 data: 字串（sync 才能上傳）",
+            check("getFiles() 的 dataURL 是 data: 字串（sync 才能上傳）(the dataURL is a data: string, so sync can upload it)",
                   bool(probe.get("isDataUrl")), probe)
 
             print()
-            print("== 管線：插入圖片 → sync 上傳 → 伺服器檔案庫 ==")
+            print("== 管線：插入圖片 → sync 上傳 → 伺服器檔案庫 (pipeline: insert the image, sync uploads it, server file store) ==")
             ins = await evaluate(
                 session,
                 """(() => {
@@ -168,7 +171,7 @@ async def main() -> int:
                     return {fileId: fileId, elId: el.id};
                 })()""" % RED_PNG,
             )
-            check("前端插入圖片元素 + addFiles 成功",
+            check("前端插入圖片元素 + addFiles 成功 (the frontend inserted the image element and addFiles succeeded)",
                   bool(ins and ins.get("fileId")), ins)
             file_id = ins["fileId"]
 
@@ -181,14 +184,14 @@ async def main() -> int:
                     server_files = {}
                 if file_id in server_files:
                     break
-            check("sync 自動把圖片檔案上傳到伺服器端檔案庫",
+            check("sync 自動把圖片檔案上傳到伺服器端檔案庫 (sync uploaded the image file to the server file store)",
                   file_id in server_files, list(server_files.keys()))
-            check("上傳內容是完整 dataURL",
+            check("上傳內容是完整 dataURL (the uploaded content is a complete dataURL)",
                   bool(file_id in server_files and str(server_files[file_id].get("dataURL", "")).startswith("data:")),
                   server_files.get(file_id))
 
             print()
-            print("== 管線：重載後圖片仍在（不是破圖） ==")
+            print("== 管線：重載後圖片仍在（不是破圖）(pipeline: the image survives the reload, not a broken image) ==")
             await send("Page.reload", {"ignoreCache": True}, session)
             ready = False
             for _ in range(60):
@@ -202,7 +205,7 @@ async def main() -> int:
                     ready = False
                 if ready:
                     break
-            check("重載後白板頁就緒", bool(ready))
+            check("重載後白板頁就緒 (the whiteboard page is ready after the reload)", bool(ready))
             await asyncio.sleep(5)
 
             after = await evaluate(
@@ -222,22 +225,22 @@ async def main() -> int:
                     };
                 })()""",
             )
-            check("重載後畫布仍有圖片元素", bool(after.get("hasImage")), after)
-            check("重載後 getFiles() 仍保有該檔案",
+            check("重載後畫布仍有圖片元素 (the canvas still has the image element after the reload)", bool(after.get("hasImage")), after)
+            check("重載後 getFiles() 仍保有該檔案 (getFiles() still holds that file after the reload)",
                   file_id in (after.get("fileKeys") or []), after.get("fileKeys"))
-            check("重載後圖片有檔案內容（不是破圖）",
+            check("重載後圖片有檔案內容（不是破圖）(the image still has file content after the reload, not a broken image)",
                   bool(after.get("hasFileContent")), after)
 
             state = api_get("/api/board/state")
-            check("state 端點回傳該圖片元素",
+            check("state 端點回傳該圖片元素 (the state endpoint returns that image element)",
                   "persist_el" in {e["id"] for e in state["elements"]},
                   [e["id"] for e in state["elements"]][:8])
-            check("state 端點回傳該圖片檔案",
+            check("state 端點回傳該圖片檔案 (the state endpoint returns that image file)",
                   file_id in (state.get("files") or {}),
                   list((state.get("files") or {}).keys()))
 
             print()
-            print("== 管線：PNG 匯出含圖片（像素級） ==")
+            print("== 管線：PNG 匯出含圖片（像素級）(pipeline: the PNG export contains the image, pixel level) ==")
             png = await evaluate(
                 session,
                 """(async () => {
@@ -262,7 +265,7 @@ async def main() -> int:
                     return {withFiles: countRed(c), fileKeys: Object.keys(files)};
                 })()""",
             )
-            check("PNG 匯出（含 files）有紅像素 → 圖片沒被丟掉",
+            check("PNG 匯出（含 files）有紅像素 → 圖片沒被丟掉 (the PNG export with files has red pixels, so the image was not dropped)",
                   (png.get("withFiles") or 0) > 0, png)
 
         finally:

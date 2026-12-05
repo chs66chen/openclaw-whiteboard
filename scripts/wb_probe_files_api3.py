@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""決定性驗證：檔案（files）在 0.17.6 的正確傳遞位置（匯出 + 場景）。
+"""Deterministic verification: where files must be passed in 0.17.6.
 
-bundle 實測：
-- updateScene 只認 elements / appState / collaborators → 忽略 files
-- 檔案存在 this.files，只能經 api.addFiles([...]) 寫入、api.getFiles() 讀出
-- exportToCanvas 的 files 是選項物件的**頂層鍵**（非第二參數）
+Measured on the bundle:
+- updateScene only honours elements / appState / collaborators -> it ignores
+  files
+- the files live in this.files; they can only be written through
+  api.addFiles([...]) and read back with api.getFiles()
+- the files of exportToCanvas are a **top-level key** of the options object
+  (not the second argument)
 
-本腳本對每種傳法都做「像素級」驗證（數紅像素），
-並同時驗證場景是否真的渲染出圖片。
+This script verifies every transmission path at the "pixel level" (counting
+the red pixels) and also checks whether the scene really renders the image.
 
-用法：wb_probe_files_api3.py <base_url> <token>
+Usage: wb_probe_files_api3.py <base_url> <token>
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18795"
 TOKEN = sys.argv[2] if len(sys.argv) > 2 else "test-token"
 CDP = "http://127.0.0.1:9222"
 
-# 8x8 不透明純紅 PNG
+# 8x8 fully opaque pure red PNG
 RED_PNG = (
     "data:image/png;base64,"
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFUlEQVR42mP8z8BQz0AEYBxV"
@@ -88,7 +91,7 @@ async def main() -> int:
                     ready = False
                 if ready:
                     break
-            print("白板就緒:", ready)
+            print("白板就緒 (whiteboard ready):", ready)
             if not ready:
                 return 1
             await asyncio.sleep(2)
@@ -128,7 +131,7 @@ async def main() -> int:
 
                     const res = {};
 
-                    // A) files 放選項物件頂層
+                    // A) files in the top level of the options object
                     try {
                         const c = await L.exportToCanvas({
                             elements: [el], appState: appState, files: files,
@@ -138,7 +141,7 @@ async def main() -> int:
                         res.filesTopLevel = countRed(c);
                     } catch (e) { res.filesTopLevelErr = String(e).slice(0, 140); }
 
-                    // B) 不帶 files
+                    // B) without files
                     try {
                         const c = await L.exportToCanvas({
                             elements: [el], appState: appState,
@@ -148,7 +151,7 @@ async def main() -> int:
                         res.noFiles = countRed(c);
                     } catch (e) { res.noFilesErr = String(e).slice(0, 140); }
 
-                    // C) 場景路徑：addFiles + updateScene（元素與檔案分開）
+                    // C) scene path: addFiles + updateScene (elements and files apart)
                     try {
                         const app = api.getAppState();
                         const els0 = (api.getSceneElements() || [])
@@ -169,7 +172,7 @@ async def main() -> int:
                         res.sceneAddFilesTopLevel = countRed(c);
                     } catch (e) { res.sceneErr = String(e).slice(0, 140); }
 
-                    // D) 場景路徑：只 updateScene(appState.files)（錯的）
+                    // D) scene path: only updateScene(appState.files) (the wrong way)
                     try {
                         const app = api.getAppState();
                         const els1 = (api.getSceneElements() || [])
@@ -183,7 +186,7 @@ async def main() -> int:
                             Object.keys(api.getFiles ? api.getFiles() : {});
                     } catch (e) { res.wrongPathErr = String(e).slice(0, 140); }
 
-                    // E) exportToSvg 帶 files（頂層）→ 是否含 image
+                    // E) exportToSvg with top-level files -> does it contain an image?
                     try {
                         const svg = L.exportToSvg({
                             elements: [el], appState: appState, files: files,
@@ -202,17 +205,17 @@ async def main() -> int:
 
             print(json.dumps(out, ensure_ascii=False, indent=2))
             print()
-            print("判讀：")
-            print("  A) exportToCanvas files 頂層鍵      紅像素 =", out.get("filesTopLevel"),
+            print("判讀 (interpretation):")
+            print("  A) exportToCanvas files 頂層鍵      紅像素 = (top-level files) red pixels =", out.get("filesTopLevel"),
                   out.get("filesTopLevelErr", ""))
-            print("  B) exportToCanvas 不帶 files        紅像素 =", out.get("noFiles"),
+            print("  B) exportToCanvas 不帶 files        紅像素 = (without files) red pixels =", out.get("noFiles"),
                   out.get("noFilesErr", ""))
-            print("  C) 場景 addFiles + 匯出(頂層 files) 紅像素 =", out.get("sceneAddFilesTopLevel"),
+            print("  C) 場景 addFiles + 匯出(頂層 files) 紅像素 = (scene addFiles + export) red pixels =", out.get("sceneAddFilesTopLevel"),
                   out.get("sceneErr", ""))
-            print("     addFiles 後 this.files =", out.get("getFiles"))
-            print("  D) 錯路徑 updateScene(appState.files) 後 this.files =",
+            print("     addFiles 後 this.files = (this.files after addFiles)", out.get("getFiles"))
+            print("  D) 錯路徑 updateScene(appState.files) 後 this.files = (wrong path) this.files =",
                   out.get("getFilesAfterWrongPath"), out.get("wrongPathErr", ""))
-            print("  E) exportToSvg(頂層 files) 含 image =", out.get("svgHasImage"),
+            print("  E) exportToSvg(頂層 files) 含 image = (top-level files) contains image =", out.get("svgHasImage"),
                   out.get("svgErr", ""))
 
         finally:

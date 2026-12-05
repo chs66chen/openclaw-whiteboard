@@ -1,10 +1,10 @@
-"""元素級合併的回歸測試（多人協作基礎）。
+"""Regression tests of the element level merge (the basis of multi user collaboration).
 
-背景：原本同步是「整份替換 + revision 樂觀鎖」，兩個使用者同時改**不同**元素時，
-第二個送出必定 409，使用者只會看到「白板已被其他端更新」而被迫重新載入 ——
-等於多人協作不可用。
+Background: the sync used to be a "whole replacement + revision optimistic lock", so when two users changed **different** elements at the same time
+the second send always got a 409 and the user only saw "the whiteboard has been updated by another client"
+and was forced to reload -- which means multi user collaboration was unusable.
 
-本測試驗證合併規則與 API 行為。
+This test verifies the merge rules and the API behaviour.
 """
 from __future__ import annotations
 
@@ -74,17 +74,17 @@ def _text(elid, container, version=1, updated=1000.0, content="x"):
     return el
 
 
-# ══════════════ 合併規則 ══════════════
+# ================== the merge rules ==================
 def test_merge_keeps_both_parties_edits_on_different_elements():
-    """核心情境：兩人同時改不同元素 → 兩邊的改動都要保留。"""
+    """The core scenario: two people change different elements -> both changes must be preserved."""
     server_side = [_el("a", version=2, updated=1000.0), _el("b", version=2, updated=1000.0)]
     client_side = [_el("a", version=2, updated=1000.0), _el("b", version=3, updated=2000.0)]
     merged, stats = boardio.merge_elements(server_side, client_side)
     by_id = {e["id"]: e for e in merged}
     assert set(by_id) == {"a", "b"}
-    assert by_id["b"]["version"] == 3, "客戶端對 b 的新版本應被採用"
+    assert by_id["b"]["version"] == 3, "the newer version of b from the client must be adopted"
     assert stats["updated"] == ["b"]
-    assert "a" not in stats["updated"], "未變動的元素不應被計入更新"
+    assert "a" not in stats["updated"], "an unchanged element must not be counted as updated"
 
 
 def test_merge_takes_newer_version_from_client():
@@ -103,19 +103,19 @@ def test_merge_keeps_server_when_client_version_is_older():
 
 
 def test_merge_same_version_uses_updated_timestamp():
-    """同版本但內容不同 → 以 updated 較新者為準。"""
+    """The same version but a different content -> the one with the newer updated wins."""
     server_side = [_el("a", version=3, updated=1000.0, x=0.0)]
     client_side = [_el("a", version=3, updated=5000.0, x=300.0)]
     merged, _ = boardio.merge_elements(server_side, client_side)
-    assert merged[0]["x"] == 300.0, "updated 較新的客戶端應勝出"
+    assert merged[0]["x"] == 300.0, "the client with the newer updated must win"
 
     older_client = [_el("a", version=3, updated=500.0, x=999.0)]
     merged2, _ = boardio.merge_elements(server_side, older_client)
-    assert merged2[0]["x"] == 0.0, "updated 較舊的客戶端應被拒絕"
+    assert merged2[0]["x"] == 0.0, "the client with the older updated must be rejected"
 
 
 def test_merge_keeps_elements_only_on_server():
-    """客戶端尚未載入的元素不可被刪掉。"""
+    """The elements that the client has not loaded yet must not be deleted."""
     merged, _ = boardio.merge_elements(
         [_el("a"), _el("b")], [_el("a")]
     )
@@ -129,12 +129,12 @@ def test_merge_adds_elements_only_on_client():
 
 
 def test_merge_propagates_deletion():
-    """Excalidraw 刪除元素是 isDeleted=true + version 遞增 → 必須跟著合併。"""
+    """An Excalidraw delete is isDeleted=true + an incremented version -> it must be merged as well."""
     server_side = [_el("a", version=2), _el("b", version=2)]
     client_side = [_el("a", version=3, deleted=True), _el("b", version=2)]
     merged, _ = boardio.merge_elements(server_side, client_side)
     by_id = {e["id"]: e for e in merged}
-    assert by_id["a"]["isDeleted"] is True, "刪除必須被合併進去"
+    assert by_id["a"]["isDeleted"] is True, "the deletion must be merged in"
 
 
 def test_merge_is_order_stable():
@@ -143,7 +143,7 @@ def test_merge_is_order_stable():
     assert [e["id"] for e in merged] == ["a", "b", "c"]
 
 
-# ══════════════ API 行為 ══════════════
+# ================== the API behaviour ==================
 def _patch_paths(monkeypatch, tmp_path):
     snaps = tmp_path / "snapshots"
     trash = snaps / ".trash"
@@ -174,10 +174,10 @@ def _revision(client) -> int:
 
 
 def test_sync_with_stale_revision_merges_instead_of_409(monkeypatch, tmp_path):
-    """兩個端各自改不同元素 → 第二個端應合併成功，不是 409。"""
+    """The two sides each change a different element -> the second side must merge successfully, not get a 409."""
     with _client(monkeypatch, tmp_path) as client:
         base = _revision(client)
-        # 端 A：放入元素 a
+        # side A: puts the element a in
         res_a = client.post(
             "/api/board/sync",
             json={"elements": [_el("a", version=1)], "baseRevision": base},
@@ -186,7 +186,7 @@ def test_sync_with_stale_revision_merges_instead_of_409(monkeypatch, tmp_path):
         assert res_a.status_code == 200, res_a.text
         rev_a = res_a.json()["revision"]
 
-        # 端 B：手上是舊的場景（只有自己的 b），baseRevision 過期
+        # side B: has the old scene (only its own b), the baseRevision is stale
         res_b = client.post(
             "/api/board/sync",
             json={
@@ -195,18 +195,18 @@ def test_sync_with_stale_revision_merges_instead_of_409(monkeypatch, tmp_path):
             },
             headers=AUTH,
         )
-        assert res_b.status_code == 200, f"過期 baseRevision 應合併而非 409：{res_b.text}"
+        assert res_b.status_code == 200, f"a stale baseRevision must merge instead of getting a 409: {res_b.text}"
         body = res_b.json()
         assert body["merged"] is True
         assert "b" in body["merge_stats"]["added"]
 
         state = client.get("/api/board/state", headers=AUTH).json()
         ids = {e["id"] for e in state["elements"]}
-        assert {"a", "b"} <= ids, "雙方的元素都必須保留"
+        assert {"a", "b"} <= ids, "the elements of both sides must be preserved"
 
 
 def test_sync_merge_is_idempotent(monkeypatch, tmp_path):
-    """重送同一份內容不應無意義 bump revision。"""
+    """Sending the same content again must not bump the revision for no reason."""
     with _client(monkeypatch, tmp_path) as client:
         base = _revision(client)
         elements = [_el("a", version=1)]
@@ -224,11 +224,11 @@ def test_sync_merge_is_idempotent(monkeypatch, tmp_path):
             headers=AUTH,
         )
         assert res2.status_code == 200
-        assert res2.json()["revision"] == rev1, "內容未變不應 bump revision"
+        assert res2.json()["revision"] == rev1, "the revision must not be bumped when the content did not change"
 
 
 def test_force_overwrite_still_replaces_everything(monkeypatch, tmp_path):
-    """force 仍是整份覆蓋（使用者明確指定），不受合併影響。"""
+    """force is still a whole replacement (explicitly requested by the user), it is not affected by the merge."""
     with _client(monkeypatch, tmp_path) as client:
         base = _revision(client)
         client.post(
@@ -246,11 +246,11 @@ def test_force_overwrite_still_replaces_everything(monkeypatch, tmp_path):
         state = client.get("/api/board/state", headers=AUTH).json()
         ids = {e["id"] for e in state["elements"]}
         assert "z" in ids
-        assert "a" not in ids, "force 應整份覆蓋"
+        assert "a" not in ids, "force replaces everything"
 
 
 def test_empty_scene_still_refused_without_force(monkeypatch, tmp_path):
-    """空場景保護不可因合併而被繞過。"""
+    """The empty scene guard must not be bypassed by the merge."""
     with _client(monkeypatch, tmp_path) as client:
         base = _revision(client)
         client.post(
@@ -264,10 +264,10 @@ def test_empty_scene_still_refused_without_force(monkeypatch, tmp_path):
             json={"elements": [], "baseRevision": rev - 1},
             headers=AUTH,
         )
-        # 合併路徑不會刪掉伺服器端元素 → 不是空場景覆蓋
+        # the merge path does not delete the server side elements -> it is not an empty scene overwrite
         assert res.status_code == 200
         state = client.get("/api/board/state", headers=AUTH).json()
-        assert {e["id"] for e in state["elements"]} >= {"a"}, "伺服器端元素不可被空場景清掉"
+        assert {e["id"] for e in state["elements"]} >= {"a"}, "the server side elements must not be cleared by an empty scene"
 
 
 def test_missing_base_revision_still_428(monkeypatch, tmp_path):

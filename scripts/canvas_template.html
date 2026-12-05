@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-Hant-TW">
+<html lang="{{HTML_LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>白板成果報告</title>
+<title>{{PAGE_TITLE}}</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -207,64 +207,64 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 </style>
 </head>
 <body>
-<a class="skip-link" href="#report">跳至報告內容</a>
+<a class="skip-link" href="#report">{{SKIP_LINK}}</a>
 <header class="masthead">
   <div class="masthead__inner">
-    <p class="eyebrow">OpenClaw 互動白板 · 成品畫布</p>
-    <h1>白板成果報告</h1>
-    <p class="lede">依白板語意拓撲自動產生的單頁成果報告：分區、便利貼內容與流程順序完整保留，並可依分區、節點類型與關鍵字即時篩選。</p>
+    <p class="eyebrow">{{EYEBROW}}</p>
+    <h1>{{H1}}</h1>
+    <p class="lede">{{LEDE}}</p>
     {{EXPORT_NOTE}}
     <dl class="stats">
-      <div><dt>白板 revision</dt><dd>{{REVISION}}</dd></div>
-      <div><dt>拓撲更新時間</dt><dd>{{TOPOLOGY_UPDATED_AT}}</dd></div>
-      <div><dt>產出時間</dt><dd>{{GENERATED_AT}}</dd></div>
-      <div><dt>節點數</dt><dd>{{NODE_COUNT}}</dd></div>
-      <div><dt>分區數</dt><dd>{{SECTION_COUNT}}</dd></div>
-      <div><dt>連線數</dt><dd>{{CONNECTION_COUNT}}</dd></div>
+      <div><dt>{{STAT_REVISION}}</dt><dd>{{REVISION}}</dd></div>
+      <div><dt>{{STAT_TOPO_UPDATED}}</dt><dd>{{TOPOLOGY_UPDATED_AT}}</dd></div>
+      <div><dt>{{STAT_GENERATED}}</dt><dd>{{GENERATED_AT}}</dd></div>
+      <div><dt>{{STAT_NODES}}</dt><dd>{{NODE_COUNT}}</dd></div>
+      <div><dt>{{STAT_SECTIONS}}</dt><dd>{{SECTION_COUNT}}</dd></div>
+      <div><dt>{{STAT_CONNECTIONS}}</dt><dd>{{CONNECTION_COUNT}}</dd></div>
     </dl>
   </div>
 </header>
 <main class="page">
-  <div id="report" class="report" role="region" aria-label="白板成果報告主內容" tabindex="0">
+  <div id="report" class="report" role="region" aria-label="{{REPORT_ARIA}}" tabindex="0">
     <form class="filters" id="filters" aria-labelledby="filters-title">
-      <h2 id="filters-title" class="filters__title">篩選</h2>
+      <h2 id="filters-title" class="filters__title">{{FILTERS_TITLE}}</h2>
       <div class="filters__row">
         <fieldset class="filter-group">
-          <legend>分區</legend>
+          <legend>{{LEGEND_SECTION}}</legend>
           {{FILTER_SECTION_OPTIONS}}
         </fieldset>
         <fieldset class="filter-group">
-          <legend>節點類型（不勾選 = 全部）</legend>
-          <label><input type="checkbox" name="type" value="sticky_note"> 便利貼</label>
-          <label><input type="checkbox" name="type" value="rectangle"> 矩形說明</label>
-          <label><input type="checkbox" name="type" value="text"> 文字標籤</label>
+          <legend>{{LEGEND_TYPE}}</legend>
+          <label><input type="checkbox" name="type" value="sticky_note"> {{TYPE_STICKY}}</label>
+          <label><input type="checkbox" name="type" value="rectangle"> {{TYPE_RECT}}</label>
+          <label><input type="checkbox" name="type" value="text"> {{TYPE_TEXT}}</label>
         </fieldset>
         <div class="filter-search">
-          <label for="q">關鍵字搜尋</label>
-          <input id="q" type="search" name="q" placeholder="例如：測試節點" autocomplete="off">
+          <label for="q">{{SEARCH_LABEL}}</label>
+          <input id="q" type="search" name="q" placeholder="{{SEARCH_PLACEHOLDER}}" autocomplete="off">
         </div>
-        <button type="reset" class="btn-reset">清除篩選</button>
+        <button type="reset" class="btn-reset">{{RESET_BTN}}</button>
       </div>
-      <p class="filter-status" role="status" aria-live="polite">顯示 {{NODE_COUNT}} / {{NODE_COUNT}} 個節點</p>
-      <p class="empty" hidden>沒有符合目前篩選條件的節點，請調整篩選條件或按「清除篩選」。</p>
+      <p class="filter-status" role="status" aria-live="polite">{{STATUS_PREFIX}}{{NODE_COUNT}} / {{NODE_COUNT}}{{STATUS_SUFFIX}}</p>
+      <p class="empty" hidden>{{EMPTY_MSG}}</p>
     </form>
 {{CHAPTERS}}
     <section class="chapter" data-chapter-key="all" aria-labelledby="chapter-inventory">
       <div class="chapter__head">
-        <h2 id="chapter-inventory">節點清單</h2>
-        <p class="chapter__meta">完整節點明細：類型、分區、流程順位、版面座標與元素 ID</p>
+        <h2 id="chapter-inventory">{{INVENTORY_TITLE}}</h2>
+        <p class="chapter__meta">{{INVENTORY_META}}</p>
       </div>
       <div class="table-scroll">
         <table class="inventory">
-          <caption class="visually-hidden">白板節點清單</caption>
+          <caption class="visually-hidden">{{INVENTORY_CAPTION}}</caption>
           <thead>
             <tr>
-              <th scope="col">節點</th>
-              <th scope="col">類型</th>
-              <th scope="col">分區</th>
-              <th scope="col">流程</th>
-              <th scope="col">座標</th>
-              <th scope="col">元素 ID</th>
+              <th scope="col">{{TH_NODE}}</th>
+              <th scope="col">{{TH_TYPE}}</th>
+              <th scope="col">{{TH_SECTION}}</th>
+              <th scope="col">{{TH_FLOW}}</th>
+              <th scope="col">{{TH_COORDS}}</th>
+              <th scope="col">{{TH_ID}}</th>
             </tr>
           </thead>
           <tbody>
@@ -276,7 +276,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
   </div>
 </main>
 <footer class="page-footer">
-  本頁由 OpenClaw 互動白板依 <code>board_topology.json</code> 自動產生 · 預覽 <a href="/board">/board</a>
+  {{FOOTER_PREFIX}} <code>board_topology.json</code> {{FOOTER_SUFFIX}} <a href="/board">/board</a>
 </footer>
 <script>
 (function () {
@@ -325,7 +325,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
       var key = ch.dataset.chapterKey;
       if (key !== 'all') { ch.hidden = !perChapter[key]; }
     });
-    status.textContent = '顯示 ' + shown + ' / ' + nodes.length + ' 個節點';
+    status.textContent = '{{STATUS_PREFIX}}' + shown + ' / ' + nodes.length + '{{STATUS_SUFFIX}}';
     empty.hidden = shown !== 0;
   }
 

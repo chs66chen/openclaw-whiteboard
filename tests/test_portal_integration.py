@@ -1,11 +1,11 @@
-"""OpenClaw Portal 整合的認證回歸測試。
+"""Regression tests of the authentication of the OpenClaw Portal integration.
 
-背景：白板同時以兩種方式對外提供服務 ——
-  1. 直接路徑：Tailscale IP（http://100.64.0.1:18790）→ 必須帶白板權杖
-  2. Portal 路徑：經 OpenClaw Portal 代理（本機 loopback 轉送）→ Gateway 端已完成 bearer 驗證
+Background: the whiteboard offers its service in two ways at the same time -
+  1. the direct path: the Tailscale IP (http://100.64.0.1:18790) -> the whiteboard token is required
+  2. the Portal path: through the OpenClaw Portal proxy (a loopback forward) -> the Gateway already did the bearer check
 
-關鍵安全性質：**遠端客戶端不得藉由自帶 x-forwarded-* 標頭繞過白板權杖**。
-因此「代理信任」只對 loopback 對端生效。
+The key security property: **a remote client must not bypass the whiteboard token with its own x-forwarded-* headers**.
+Therefore the "proxy is trusted" rule only applies to the loopback peer.
 """
 from __future__ import annotations
 
@@ -53,21 +53,21 @@ def _client(monkeypatch, tmp_path, peer=("127.0.0.1", 40000)):
 
 
 def test_loopback_proxy_request_is_authorized(monkeypatch, tmp_path):
-    """loopback 對端 + OpenClaw Portal 的轉送標頭 → 免權杖放行。"""
+    """A loopback peer with the OpenClaw Portal forwarding headers -> it passes without a token."""
     with _client(monkeypatch, tmp_path, peer=("127.0.0.1", 40000)) as client:
         res = client.get("/api/board/state", headers=PROXY_HEADERS)
-        assert res.status_code == 200, "loopback 代理轉送應被信任"
+        assert res.status_code == 200, "a loopback proxy forward must be trusted"
 
 
 def test_remote_peer_cannot_spoof_proxy_headers(monkeypatch, tmp_path):
-    """遠端客戶端自帶 x-forwarded-* 標頭 → 必須仍回 401（認證繞過防線）。"""
+    """A remote client that sends its own x-forwarded-* headers -> it must still get a 401 (the anti bypass defence)."""
     with _client(monkeypatch, tmp_path, peer=("100.64.99.99", 40000)) as client:
         res = client.get("/api/board/state", headers=PROXY_HEADERS)
-        assert res.status_code == 401, "遠端不得藉偽造轉送標頭繞過權杖"
+        assert res.status_code == 401, "a remote client must not bypass the token with forged forwarding headers"
 
 
 def test_loopback_without_proxy_headers_still_requires_token(monkeypatch, tmp_path):
-    """loopback 對端但沒有轉送標頭 → 仍需權杖（不能無條件放行 loopback）。"""
+    """A loopback peer without the forwarding headers -> the token is still required (loopback must not be passed unconditionally)."""
     with _client(monkeypatch, tmp_path, peer=("127.0.0.1", 40000)) as client:
         assert client.get("/api/board/state").status_code == 401
 
@@ -78,11 +78,11 @@ def test_token_still_works_from_any_peer(monkeypatch, tmp_path):
 
 
 def test_board_page_served_via_proxy_without_token(monkeypatch, tmp_path):
-    """經代理轉送的 /board 應直接回白板頁面，而不是權杖輸入頁。"""
+    """A /board request that goes through the proxy must return the whiteboard page, not the token input page."""
     with _client(monkeypatch, tmp_path, peer=("127.0.0.1", 40000)) as client:
         res = client.get("/board", headers=PROXY_HEADERS)
         assert res.status_code == 200
-        assert "白板存取權杖" not in res.text, "不該回權杖輸入頁"
+        assert "白板存取權杖" not in res.text, "it must not answer with the token input page"
         assert "Excalidraw" in res.text or "excalidraw" in res.text.lower()
 
 
@@ -95,6 +95,6 @@ def test_canvas_served_via_proxy_without_token(monkeypatch, tmp_path):
 
 
 def test_peer_ipv4_mapped_ipv6_is_trusted(monkeypatch, tmp_path):
-    """::ffff:127.0.0.1 形式的對端也要視為 loopback。"""
+    """A peer of the form ::ffff:127.0.0.1 must also count as loopback."""
     with _client(monkeypatch, tmp_path, peer=("::ffff:127.0.0.1", 40000)) as client:
         assert client.get("/api/board/state", headers=PROXY_HEADERS).status_code == 200

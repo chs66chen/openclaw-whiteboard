@@ -1,18 +1,18 @@
-"""資料遺失防護的回歸測試（2026-11-25 實測事故）。
+"""Regression tests for the data loss guard (the incident measured on 2026-11-25).
 
-事故經過：
-前端在服務重啟瞬間開啟頁面 → GET /api/board/state 失敗 → 場景維持空場景 →
-1.5 秒的「保險逾時」無條件解除載入護欄 → 空場景被同步回去 →
-因 baseRevision 相符而走「整份替換」路徑 → 伺服器上 21 個元素被 1 個元素蓋掉。
+What happened:
+The frontend opened the page at the exact moment of a service restart -> GET /api/board/state failed -> the scene stayed empty ->
+the 1.5 second "safety timeout" released the loading guard unconditionally -> the empty scene was synced back ->
+because baseRevision matched it took the "whole replacement" path -> 21 elements on the server were overwritten by 1 element.
 
-修法兩層：
-1. **前端**：載入失敗時保持護欄並停用自動同步（loadFailedRef）。
-2. **伺服器**：整份替換路徑不得靜默遺失「未標記 isDeleted 就消失」的元素。
+The fix has two layers:
+1. **Frontend**: on a load failure keep the guard and disable the automatic sync (loadFailedRef).
+2. **Server**: the whole replacement path must not silently lose elements that "vanished without isDeleted".
 
-Excalidraw 的刪除語意（實測確認）：
-- 刪除後的**第一次** onChange：元素帶 isDeleted=true 仍在陣列中。
-- 之後的 onChange：已刪除的元素直接從陣列消失。
-→ 因此「元素帶 isDeleted 消失」= 合法刪除；「元素無 isDeleted 而消失」= 載入失敗。
+The delete semantics of Excalidraw (confirmed by measurement):
+- the **first** onChange after a delete: the element still carries isDeleted=true inside the array.
+- the following onChange: the deleted element disappears from the array completely.
+-> so "an element with isDeleted disappears" = a legitimate delete; "an element without isDeleted disappears" = a load failure.
 """
 from __future__ import annotations
 
@@ -79,9 +79,9 @@ def _ids(client):
     return {e["id"] for e in _state(client)["elements"]}
 
 
-# ══════════════ 伺服器端保護 ══════════════
+# ================== the server side guard ==================
 def test_missing_elements_are_preserved(monkeypatch, tmp_path):
-    """場景缺少的伺服器端元素（未標記刪除）必須被保留。"""
+    """The server side elements that are missing from the scene (not marked as deleted) must be preserved."""
     with _client(monkeypatch, tmp_path) as client:
         base = _state(client)["revision"]
         res = client.post(
@@ -91,17 +91,17 @@ def test_missing_elements_are_preserved(monkeypatch, tmp_path):
         )
         assert res.status_code == 200, res.text
         body = res.json()
-        assert body["kept_missing"] > 0, "必須回報保留了哪些元素"
+        assert body["kept_missing"] > 0, "it must report which elements were preserved"
         ids = _ids(client)
         assert "ghost" in ids
-        assert "welcome_box" in ids, "伺服器端元素不可被靜默刪除"
+        assert "welcome_box" in ids, "the server side elements must not be silently deleted"
 
 
 def test_is_deleted_is_applied(monkeypatch, tmp_path):
-    """帶 isDeleted=true 的元素：刪除必須生效（保護不可擋掉合法刪除）。
+    """For an element with isDeleted=true: the delete must take effect (the guard must not block a legitimate delete).
 
-    貼近真實情境：前端送出**完整場景**，其中一個元素標記為已刪除
-    （Excalidraw 刪除後的第一次 onChange 就是這樣）。
+    Close to the real situation: the frontend sends the **complete scene** with one element marked as deleted
+    (this is what the first onChange after an Excalidraw delete looks like).
     """
     with _client(monkeypatch, tmp_path) as client:
         base = _state(client)["revision"]
@@ -111,7 +111,7 @@ def test_is_deleted_is_applied(monkeypatch, tmp_path):
             headers=AUTH,
         )
         rev = _state(client)["revision"]
-        # 完整場景：victim 標記刪除，其餘原封不動
+        # complete scene: victim marked as deleted, everything else untouched
         elements = []
         for el in _state(client)["elements"]:
             if el["id"] == "victim":
@@ -125,14 +125,14 @@ def test_is_deleted_is_applied(monkeypatch, tmp_path):
             headers=AUTH,
         )
         assert res.status_code == 200
-        assert res.json()["kept_missing"] == 0, "完整場景不該有元素被保留"
+        assert res.json()["kept_missing"] == 0, "no element should be preserved in a complete scene"
         state = _state(client)
         deleted = {e["id"]: e.get("isDeleted") for e in state["elements"]}
-        assert deleted.get("victim") is True, "isDeleted 必須被套用"
+        assert deleted.get("victim") is True, "isDeleted must be applied"
 
 
 def test_force_still_replaces_everything(monkeypatch, tmp_path):
-    """使用者明確要求的整份覆蓋不受保護限制。"""
+    """An explicit whole replacement requested by the user is not restricted by the guard."""
     with _client(monkeypatch, tmp_path) as client:
         base = _state(client)["revision"]
         client.post(
@@ -149,11 +149,11 @@ def test_force_still_replaces_everything(monkeypatch, tmp_path):
         assert res.status_code == 200
         ids = _ids(client)
         assert "z" in ids
-        assert "a" not in ids, "force 應整份覆蓋"
+        assert "a" not in ids, "force replaces everything"
 
 
 def test_empty_scene_still_refused(monkeypatch, tmp_path):
-    """空場景仍然被拒（既有保護不可因新保護而失效）。"""
+    """An empty scene is still refused (the existing guard must not become ineffective because of the new guard)."""
     with _client(monkeypatch, tmp_path) as client:
         base = _state(client)["revision"]
         client.post(
@@ -172,7 +172,7 @@ def test_empty_scene_still_refused(monkeypatch, tmp_path):
 
 
 def test_merge_path_also_preserves(monkeypatch, tmp_path):
-    """合併路徑同樣不得遺失伺服器端元素。"""
+    """The merge path must not lose the server side elements either."""
     with _client(monkeypatch, tmp_path) as client:
         base = _state(client)["revision"]
         client.post(
@@ -191,18 +191,18 @@ def test_merge_path_also_preserves(monkeypatch, tmp_path):
         assert {"a", "b"} <= _ids(client)
 
 
-# ══════════════ 前端層（靜態檢查）══════════════
+# ================== the frontend layer (static check) ==================
 def test_frontend_blocks_sync_when_load_fails():
-    """前端必須在載入失敗時停用自動同步（空場景不可回寫）。"""
+    """The frontend must disable the automatic sync when the load fails (an empty scene must not be written back)."""
     html = (PROJECT / "frontend" / "board.html").read_text(encoding="utf-8")
     assert "loadFailedRef" in html
     assert "if (loadFailedRef.current && !force) { return; }" in html, \
-        "scheduleSync 必須在載入失敗時拒絕同步"
-    assert "白板載入失敗" in html, "必須有載入失敗的使用者提示"
-    assert "重新載入" in html, "必須提供重新載入的入口"
-    # 載入失敗時不得解除載入護欄
+        "scheduleSync must refuse to sync when the load failed"
+    assert "白板載入失敗" in html, "there must be a user visible message for the load failure"
+    assert "重新載入" in html, "there must be an entry point to reload"
+    # the loading guard must not be released when the load failed
     assert "if (sceneEmpty && serverElementCount.current > 0)" in html, \
-        "保險逾時必須先檢查場景是否為空"
-    assert "loadCompleted" in html, "必須追蹤載入嘗試是否已完成"
+        "the safety timeout must check whether the scene is empty first"
+    assert "loadCompleted" in html, "it must track whether the load attempt has completed"
     assert "if (!loadCompleted.current)" in html, \
-        "載入尚未完成時絕不可解除載入護欄（背景分頁 fetch 被節流會延遲）"
+        "the loading guard must never be released while the load has not completed (a throttled background fetch is delayed)"

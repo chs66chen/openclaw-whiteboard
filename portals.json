@@ -5,8 +5,8 @@
       "command": "systemctl --user start openclaw-whiteboard.service",
       "cwd": "openclaw_whiteboard",
       "port": 18790,
-      "title": "OpenClaw 互動白板",
-      "description": "互動式 Excalidraw 白板，可與 AI 協作改板。服務由 systemd 使用者單元 openclaw-whiteboard.service 常駐（僅綁 127.0.0.1 與 Tailscale IP）。請以 portal 工具開啟 port 18790、path /board，即會出現在 Control UI 的入口頁。",
+      "title": "OpenClaw 互動白板 / OpenClaw interactive whiteboard",
+      "description": "互動式 Excalidraw 白板，可與 AI 協作改板。服務由 systemd 使用者單元 openclaw-whiteboard.service 常駐（僅綁 127.0.0.1 與 Tailscale IP）。請以 portal 工具開啟 port 18790、path /board，即會出現在 Control UI 的入口頁。 / An interactive Excalidraw whiteboard that can be edited together with the AI. The service runs as the systemd user unit openclaw-whiteboard.service (it only binds 127.0.0.1 and the Tailscale IP). Open the port 18790 with the path /board with the portal tool and it appears on the entry page of the Control UI.",
       "path": "/board"
     }
   ]

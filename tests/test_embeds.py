@@ -1,12 +1,12 @@
-"""外部內容嵌入（embeds）測試。
+"""Tests of the external content embeds.
 
-Excalidraw 0.17.6 原生支援 embeddable 型別，其轉換規則寫在 App 內部
-（getEmbedLink），不是公開 API，且只認得「原始網址」。本模組在後端完成
-判識，產出符合 Excalidraw 期待的元素：
+Excalidraw 0.17.6 natively supports the embeddable type, its conversion rules live inside the App
+(getEmbedLink), they are not a public API and they only recognise the "original url". This module
+does the detection on the backend and produces the elements that Excalidraw expects:
 
-- link  必須是原始網址（Excalidraw 渲染時自行轉 embed 網址）
-- validated 必須是 null
-- customData 附帶 provider / embedUrl 供檢視與除錯
+- link  must be the original url (Excalidraw converts it to the embed url while rendering)
+- validated must be null
+- customData carries provider / embedUrl for inspection and debugging
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def test_make_embed_element_shape():
     assert el is not None
     assert el["type"] == "embeddable"
     assert el["id"] == "embed_1"
-    # link 必須是「原始網址」，Excalidraw 渲染時才會轉成 embed 網址
+    # the link must be the "original url", only Excalidraw converts it to the embed url while rendering
     assert el["link"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     assert el["validated"] is None
     assert el["customData"]["provider"] == "youtube"

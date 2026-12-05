@@ -1,14 +1,14 @@
-"""成品畫布端點回歸測試。
+"""Regression tests of the finished canvas endpoint.
 
-背景：SPEC §3 預期入口包含 /canvas，但 /canvas 原本只認 header/cookie 認證，
-不接受 ?token= 查詢參數，導致 SPEC 明列的入口 http://<tailscale>:18790/canvas
-直接回 401，而 /board?token= 可用 — 入口行為不一致。
+Background: SPEC section 3 expects the entry point /canvas, but /canvas originally only accepted header/cookie auth,
+it did not accept the ?token= query parameter, so the entry point listed in the SPEC
+http://<tailscale>:18790/canvas answered 401 directly while /board?token= worked - the entry points behaved inconsistently.
 
-本測試鎖定：
-- ?token=<正確> → 200，並設定 HttpOnly + SameSite=strict cookie
-- ?token=<錯誤> → 401
-- 無任何憑證 → 401
-- Authorization / x-openclaw-token header → 仍為 200（不得退化既有行為）
+This test locks down:
+- ?token=<correct> -> 200 and it sets an HttpOnly + SameSite=strict cookie
+- ?token=<wrong> -> 401
+- no credential at all -> 401
+- Authorization / x-openclaw-token header -> still 200 (the existing behaviour must not regress)
 """
 from __future__ import annotations
 
@@ -55,9 +55,9 @@ def _client(monkeypatch, tmp_path):
 def test_canvas_accepts_query_token(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
         res = client.get("/canvas", params={"token": TOKEN})
-        assert res.status_code == 200, "/canvas?token= 必須可用（SPEC 明列入口）"
+        assert res.status_code == 200, "/canvas?token= must work (the entry point listed in the SPEC)"
         assert "成品" in res.text
-        assert "wb_token" in res.cookies, "帶 token 進入應設定 cookie"
+        assert "wb_token" in res.cookies, "entering with a token must set the cookie"
         cookie = res.headers.get("set-cookie", "")
         assert "HttpOnly" in cookie
         assert "SameSite=strict" in cookie.replace("samesite", "SameSite")

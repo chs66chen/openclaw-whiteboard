@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""白板測試實例：獨立 port + 獨立資料目錄。
+"""Whiteboard test instance: a separate port + a separate data directory.
 
-用途：匯入／匯出等會寫入的 E2E 驗證，避免污染線上畫布
-（線上畫布是 revision 110 / 21 個實存元素，不能被測試元素弄髒）。
+Why: the end-to-end verifications that write (import/export, ...) must not
+pollute the live canvas (it is at revision 110 with 21 live elements that must
+not be messed up by the test elements).
 
-用法：
+Usage:
     WHITEBOARD_TOKEN=test-token ./wb_test_instance.py 18795 /tmp/wb_test_data
 """
 from __future__ import annotations
@@ -52,8 +53,9 @@ server.init_default_files()
 
 import uvicorn  # noqa: E402
 
-# 寫 pid 檔：驗證腳本要精確收掉本程序，
-# 用 pkill -f 會連帶殺掉「命令列裡含本檔名」的呼叫端 shell。
+# Write the pid file: the verification scripts kill exactly this process.
+# Using pkill -f would also kill the calling shell whose command line
+# contains this file name.
 PID_FILE = DATA / "instance.pid"
 PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
 

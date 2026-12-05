@@ -1,14 +1,14 @@
-"""白板任務佇列的回歸測試。
+"""Regression tests for the whiteboard task queue.
 
-第二輪複審 P2-6 指出的問題：「第一輪宣稱已補佇列測試，實際完全沒補」。
-本檔鎖住佇列的關鍵行為，避免日後改動時靜默劣化：
+The problem flagged by the second review round as P2-6: "the first round claimed the queue tests
+were added, but in fact nothing was added". This file locks down the key queue behaviours so that
 
-- enqueue_task 的入隊排序與 queue_position 語意
-- pump_queue 的 busy / empty 兩個分支
-- Gateway admission timeout → 任務重新排隊 + 設定重試時間 + retry_note
-- task_done.json 閘門 → 放行下一個任務（這是佇列能前進的唯一機制）
-- 任務逾時 → 如實標記 failed
-- 服務重啟 → 排隊中的任務復原、進行中的任務標記失敗
+- the enqueue order and the queue_position semantics of enqueue_task
+- the busy / empty branches of pump_queue
+- Gateway admission timeout -> the task is re-queued, a retry time is set and retry_note is written
+- the task_done.json gate -> it releases the next task (the only mechanism that lets the queue advance)
+- a task timeout -> it is honestly marked as failed
+- a service restart -> queued tasks are restored and running tasks are marked as failed
 """
 from __future__ import annotations
 
@@ -78,36 +78,36 @@ def _stub_trigger(monkeypatch, result):
 # enqueue_task
 # ---------------------------------------------------------------------------
 def test_enqueue_task_sets_queued_status_and_position(monkeypatch, tmp_path):
-    job = server.enqueue_task("ask", "畫一張圖", [])
+    job = server.enqueue_task("ask", "draw a picture", [])
     assert job["status"] == "queued"
-    # queue_position 是「整條管線中的順位」：沒有進行中任務時，第一個排隊者是第 1 位
+    # queue_position is the position in the whole pipeline: with no running task the first queued one is position 1
     assert job["queue_position"] == 1
     assert len(server.QUEUE) == 1
     assert server.QUEUE[0]["task_id"] == job["id"]
 
 
 def test_enqueue_task_preserves_fifo_order(monkeypatch, tmp_path):
-    first = server.enqueue_task("ask", "第一個", [])
-    second = server.enqueue_task("ask", "第二個", [])
-    third = server.enqueue_task("ask", "第三個", [])
+    first = server.enqueue_task("ask", "the first one", [])
+    second = server.enqueue_task("ask", "the second one", [])
+    third = server.enqueue_task("ask", "the third one", [])
     assert [item["task_id"] for item in server.QUEUE] == [
         first["id"], second["id"], third["id"]
     ]
-    # 位置依序遞增（base=0，因尚無進行中任務）
+    # the positions increase in order (base=0, because there is no running task yet)
     assert [item["job"]["queue_position"] for item in server.QUEUE] == [1, 2, 3]
 
 
 def test_update_positions_uses_inflight_base(monkeypatch, tmp_path):
     server.INFLIGHT = {"task_id": "job_running", "job": {"id": "job_running"}}
-    server.enqueue_task("ask", "排隊中", [])
-    server.enqueue_task("ask", "排隊中2", [])
+    server.enqueue_task("ask", "queued one", [])
+    server.enqueue_task("ask", "queued two", [])
     positions = [item["job"]["queue_position"] for item in server.QUEUE]
-    # 有進行中任務時，它算第 1 位，排隊者依序為 2、3
-    assert positions == [2, 3], "有進行中任務時，排隊順位要接在進行中任務之後"
+    # with a running task it counts as position 1, the queued ones follow as 2 and 3
+    assert positions == [2, 3], "with a running task the queued positions must follow the running task"
 
 
 # ---------------------------------------------------------------------------
-# pump_queue 分支
+# pump_queue branches
 # ---------------------------------------------------------------------------
 def test_pump_queue_returns_empty_when_no_task(monkeypatch, tmp_path):
     result = asyncio.run(server.pump_queue())
@@ -117,45 +117,45 @@ def test_pump_queue_returns_empty_when_no_task(monkeypatch, tmp_path):
 
 def test_pump_queue_returns_busy_when_inflight(monkeypatch, tmp_path):
     server.INFLIGHT = {"task_id": "job_running", "job": {"id": "job_running"}}
-    server.enqueue_task("ask", "排隊中", [])
+    server.enqueue_task("ask", "queued one", [])
     result = asyncio.run(server.pump_queue())
     assert result["dispatched"] is False
     assert result["reason"] == "busy"
     assert result["inflight"] == "job_running"
-    assert len(server.QUEUE) == 1, "busy 時不得取出佇列頭部"
+    assert len(server.QUEUE) == 1, "while busy the queue head must not be taken"
 
 
 def test_pump_queue_dispatches_head_and_marks_running(monkeypatch, tmp_path):
     stub = _stub_trigger(monkeypatch, {"ok": True, "detail": {"runId": "run-123"}})
-    job = server.enqueue_task("ask", "畫一張圖", [])
+    job = server.enqueue_task("ask", "draw a picture", [])
     result = asyncio.run(server.pump_queue())
     assert result["dispatched"] is True
-    assert len(server.QUEUE) == 0, "取出後應從佇列移除"
+    assert len(server.QUEUE) == 0, "after taking it, it must be removed from the queue"
     assert server.INFLIGHT is not None
     assert server.INFLIGHT["task_id"] == job["id"]
     assert server.INFLIGHT["run_id"] == "run-123"
     assert server.JOBS[job["id"]]["status"] == "running"
-    assert stub.messages, "應已送出 hook 訊息"
+    assert stub.messages, "the hook message must have been sent"
 
 
 # ---------------------------------------------------------------------------
-# admission timeout：Gateway 忙碌時自動重試而非判死
+# admission timeout: retry automatically while the Gateway is busy instead of declaring failure
 # ---------------------------------------------------------------------------
 def test_admission_timeout_requeues_task_with_retry_note(monkeypatch, tmp_path):
     _stub_trigger(
         monkeypatch,
         {"ok": False, "error": "hook agent run did not start before admission timeout"},
     )
-    job = server.enqueue_task("ask", "畫一張圖", [])
+    job = server.enqueue_task("ask", "draw a picture", [])
     head = server.QUEUE[0]
     before = time.time()
     asyncio.run(server.pump_queue())
 
-    assert len(server.QUEUE) == 1, "admission timeout 後任務必須回到佇列"
+    assert len(server.QUEUE) == 1, "after an admission timeout the task must go back to the queue"
     assert server.QUEUE[0]["task_id"] == job["id"]
-    assert server.QUEUE[0] is head, "必須把原本的佇列頭部物件放回頭部（優先重試）"
-    assert server.INFLIGHT is None, "admission timeout 不得視為已開始"
-    assert server._next_retry_at >= before, "必須設定下次重試時間"
+    assert server.QUEUE[0] is head, "the original queue head object must be put back at the head (retry first)"
+    assert server.INFLIGHT is None, "an admission timeout must not count as started"
+    assert server._next_retry_at >= before, "the next retry time must be set"
     assert server._next_retry_at <= time.time() + server.RETRY_DELAY_SEC + 1
     assert server.JOBS[job["id"]]["status"] == "queued"
     assert "重試" in (server.JOBS[job["id"]].get("retry_note") or "")
@@ -163,33 +163,33 @@ def test_admission_timeout_requeues_task_with_retry_note(monkeypatch, tmp_path):
 
 def test_admission_timeout_error_keeps_task_at_queue_head(monkeypatch, tmp_path):
     _stub_trigger(monkeypatch, {"ok": False, "error": "did not start before admission timeout"})
-    first = server.enqueue_task("ask", "第一個", [])
-    second = server.enqueue_task("ask", "第二個", [])
+    first = server.enqueue_task("ask", "the first one", [])
+    second = server.enqueue_task("ask", "the second one", [])
     asyncio.run(server.pump_queue())
-    assert server.QUEUE[0]["task_id"] == first["id"], "重試必須優先於新任務"
+    assert server.QUEUE[0]["task_id"] == first["id"], "a retry must take priority over a new task"
     assert server.QUEUE[1]["task_id"] == second["id"]
 
 
 def test_non_timeout_failure_marks_job_failed(monkeypatch, tmp_path):
     _stub_trigger(monkeypatch, {"ok": False, "error": "hook 回應格式錯誤"})
-    job = server.enqueue_task("ask", "畫一張圖", [])
+    job = server.enqueue_task("ask", "draw a picture", [])
     asyncio.run(server.pump_queue())
-    assert len(server.QUEUE) == 0, "非 timeout 的失敗不得重新排隊"
+    assert len(server.QUEUE) == 0, "a failure that is not a timeout must not be re-queued"
     assert server.JOBS[job["id"]]["status"] == "failed"
     assert "hook 回應格式錯誤" in server.JOBS[job["id"]]["error"]
 
 
 # ---------------------------------------------------------------------------
-# task_done.json 閘門
+# the task_done.json gate
 # ---------------------------------------------------------------------------
 def test_task_done_file_releases_next_task(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "TASK_WATCH_INTERVAL_SEC", 0.01)
     _stub_trigger(monkeypatch, {"ok": True, "detail": {"runId": "run-1"}})
-    job = server.enqueue_task("ask", "畫一張圖", [])
+    job = server.enqueue_task("ask", "draw a picture", [])
     asyncio.run(server.pump_queue())
     assert server.INFLIGHT is not None
 
-    # AI 寫入完成標記
+    # the AI write completion marker
     server.TASK_DONE_FILE.write_text(
         json.dumps({"task_id": job["id"], "status": "done", "summary": "完成"}),
         encoding="utf-8",
@@ -209,7 +209,7 @@ def test_task_done_file_releases_next_task(monkeypatch, tmp_path):
 
     asyncio.run(scenario())
 
-    assert server.INFLIGHT is None, "task_done.json 必須放行進行中的任務"
+    assert server.INFLIGHT is None, "task_done.json must release the running task"
     assert server.JOBS[job["id"]]["status"] == "done"
     assert server.JOBS[job["id"]]["summary"] == "完成"
 
@@ -217,11 +217,11 @@ def test_task_done_file_releases_next_task(monkeypatch, tmp_path):
 def test_task_done_file_with_wrong_task_id_does_not_release(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "TASK_WATCH_INTERVAL_SEC", 0.01)
     _stub_trigger(monkeypatch, {"ok": True, "detail": {"runId": "run-1"}})
-    job = server.enqueue_task("ask", "畫一張圖", [])
+    job = server.enqueue_task("ask", "draw a picture", [])
     asyncio.run(server.pump_queue())
 
     server.TASK_DONE_FILE.write_text(
-        json.dumps({"task_id": "job_其他任務", "status": "done"}),
+        json.dumps({"task_id": "job_other_task", "status": "done"}),
         encoding="utf-8",
     )
 
@@ -235,16 +235,16 @@ def test_task_done_file_with_wrong_task_id_does_not_release(monkeypatch, tmp_pat
             pass
 
     asyncio.run(scenario())
-    assert server.INFLIGHT is not None, "task_id 不符不得放行"
+    assert server.INFLIGHT is not None, "a mismatched task_id must not release"
     assert server.JOBS[job["id"]]["status"] == "running"
 
 
 def test_task_timeout_marks_job_failed(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "TASK_WATCH_INTERVAL_SEC", 0.01)
     _stub_trigger(monkeypatch, {"ok": True, "detail": {"runId": "run-1"}})
-    job = server.enqueue_task("ask", "畫一張圖", [])
+    job = server.enqueue_task("ask", "draw a picture", [])
     asyncio.run(server.pump_queue())
-    # 把截止時間設為過去
+    # set the deadline into the past
     server.INFLIGHT["deadline"] = time.time() - 1
 
     async def scenario():
@@ -266,21 +266,21 @@ def test_task_timeout_marks_job_failed(monkeypatch, tmp_path):
 
 
 def test_task_done_dispatches_next_queued_task(monkeypatch, tmp_path):
-    """task_done.json 不只是放行進行中任務，還必須真的派出下一個排隊任務。
+    """task_done.json does not only release the running task, it must really dispatch the next queued task.
 
-    這是佇列能前進的關鍵路徑（server.watch_tasks 在清掉 INFLIGHT 後會
-    呼叫 pump_queue）；若這裡壞掉，佇列會卡住不再前進。
+    This is the key path that lets the queue advance (server.watch_tasks calls pump_queue after
+    clearing INFLIGHT); if this breaks, the queue gets stuck and stops advancing.
     """
     monkeypatch.setattr(server, "TASK_WATCH_INTERVAL_SEC", 0.01)
     stub = _stub_trigger(monkeypatch, {"ok": True, "detail": {"runId": "run-1"}})
 
-    first = server.enqueue_task("ask", "第一個任務", [])
-    second = server.enqueue_task("ask", "第二個任務", [])
+    first = server.enqueue_task("ask", "the first task", [])
+    second = server.enqueue_task("ask", "the second task", [])
     asyncio.run(server.pump_queue())
     assert server.INFLIGHT["task_id"] == first["id"]
 
     server.TASK_DONE_FILE.write_text(
-        json.dumps({"task_id": first["id"], "status": "done", "summary": "第一個完成"}),
+        json.dumps({"task_id": first["id"], "status": "done", "summary": "the first one is done"}),
         encoding="utf-8",
     )
 
@@ -299,26 +299,26 @@ def test_task_done_dispatches_next_queued_task(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
     assert server.JOBS[first["id"]]["status"] == "done"
-    assert server.INFLIGHT is not None, "下一個任務必須被派出成為進行中任務"
-    assert server.INFLIGHT["task_id"] == second["id"], "必須派出的是佇列中的下一筆"
+    assert server.INFLIGHT is not None, "the next task must be dispatched as the running task"
+    assert server.INFLIGHT["task_id"] == second["id"], "what is dispatched must be the next entry in the queue"
     assert server.JOBS[second["id"]]["status"] == "running"
-    assert len(stub.messages) == 2, "第二個任務必須真的送出 hook 訊息"
+    assert len(stub.messages) == 2, "the second task must really send a hook message"
 
 
 # ---------------------------------------------------------------------------
-# 服務重啟恢復
+# service restart recovery
 # ---------------------------------------------------------------------------
 def test_lifespan_restores_queued_and_fails_running_jobs(monkeypatch, tmp_path):
     _stub_trigger(monkeypatch, {"ok": True, "detail": {"runId": "run-restart"}})
 
     queued_job = {
         "id": "job_queued_1", "kind": "ask", "status": "queued",
-        "prompt": "恢復用的任務", "created_at": "2026-11-23T00:00:00",
+        "prompt": "task to restore", "created_at": "2026-11-23T00:00:00",
         "updated_at": "2026-11-23T00:00:00", "run_id": None, "error": None,
     }
     running_job = {
         "id": "job_running_1", "kind": "ask", "status": "running",
-        "prompt": "重啟前進行中的任務", "created_at": "2026-11-23T00:00:00",
+        "prompt": "task running before the restart", "created_at": "2026-11-23T00:00:00",
         "updated_at": "2026-11-23T00:00:00", "run_id": "run-x", "error": None,
     }
     server.JOB_STATE_FILE.write_text(
@@ -329,6 +329,6 @@ def test_lifespan_restores_queued_and_fails_running_jobs(monkeypatch, tmp_path):
         assert client.get("/api/health").status_code == 200
 
     queued_ids = [item["task_id"] for item in server.QUEUE]
-    assert "job_queued_1" in queued_ids, "排隊中的任務必須在重啟後復原"
+    assert "job_queued_1" in queued_ids, "queued tasks must be restored after a restart"
     assert server.JOBS["job_running_1"]["status"] == "failed"
     assert "服務重啟" in server.JOBS["job_running_1"]["error"]

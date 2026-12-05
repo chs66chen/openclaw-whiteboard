@@ -1,33 +1,39 @@
-"""最小 PDF 產生器：把 JPEG 影像組成多頁 PDF（Module 6 匯出）。
+"""A minimal PDF generator: it assembles the JPEG images into a multi page PDF
+(Module 6 export).
 
-為什麼自己寫：環境沒有 reportlab / pypdf / img2pdf，
-而 JPEG 可以直接以 DCTDecode 濾鏡嵌入 PDF，不需要重新編碼。
-自己寫約 120 行、零相依，比裝相依套件更可控。
+Why it is written by hand: the environment has no reportlab / pypdf /
+img2pdf, and a JPEG can be embedded in a PDF directly with the DCTDecode
+filter, without being encoded again.
+Writing it by hand is about 120 lines with zero dependency, which is more
+controllable than installing the dependencies.
 
-每頁一張 JPEG，頁面尺寸以影像像素換算（96 DPI → 點：pt = px * 72 / 96）。
+There is one JPEG per page, and the size of the page is converted from the
+pixels of the image (96 DPI -> points: pt = px * 72 / 96).
 """
 from __future__ import annotations
 
 import base64
 from typing import List, Optional, Sequence, Tuple
 
-# 96 DPI → PostScript 點
+# 96 DPI -> the PostScript points
 PX_TO_PT = 72.0 / 96.0
 
 
 def _jpeg_size(data: bytes) -> Optional[Tuple[int, int]]:
-    """從 JPEG 檔頭讀出寬高（不需解碼整張圖）。
+    """Read the width and the height out of the header of the JPEG (the whole
+    image does not have to be decoded).
 
-    掃描 SOF0..SOF15 標記；遇到標記長度後讀取 height(2 bytes) 與 width(2 bytes)。
+    It scans the SOF0..SOF15 markers; when it meets a marker with a length, it
+    reads the height (2 bytes) and the width (2 bytes).
     """
-    idx = 2  # 跳過 SOI (FFD8)
+    idx = 2  # skip the SOI (FFD8)
     size = len(data)
     while idx < size - 1:
         if data[idx] != 0xFF:
             idx += 1
             continue
         marker = data[idx + 1]
-        # 填位元組與獨立標記
+        # The padding bytes and the standalone markers
         if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
             idx += 2
             continue
@@ -50,21 +56,24 @@ def _jpeg_size(data: bytes) -> Optional[Tuple[int, int]]:
 
 
 def build_pdf_from_jpegs(pages: Sequence[bytes]) -> bytes:
-    """把多張 JPEG 組成一份多頁 PDF。
+    """Assemble several JPEGs into one multi page PDF.
 
-    pages：每頁一張 JPEG 的原始位元組。
-    回傳：完整 PDF 位元組。
+    pages: the raw bytes of one JPEG per page.
+    Returns: the complete bytes of the PDF.
     """
     if not pages:
-        raise ValueError("至少需要一頁")
+        err = ValueError("至少需要一頁")
+        err.en = "At least one page is required"
+        raise err
 
     objects: List[bytes] = []
 
     def add(obj: bytes) -> int:
         objects.append(obj)
-        return len(objects)  # 物件編號從 1 開始
+        return len(objects)  # the object numbers start at 1
 
-    # 物件 1 = Catalog、2 = Pages（先佔位，稍後回填）
+    # The object 1 = the Catalog, 2 = the Pages (a placeholder first, it is
+    # filled in later)
     catalog_id = add(b"")   # 1
     pages_id = add(b"")     # 2
 
@@ -72,7 +81,9 @@ def build_pdf_from_jpegs(pages: Sequence[bytes]) -> bytes:
     for jpeg in pages:
         size = _jpeg_size(jpeg)
         if size is None:
-            raise ValueError("無法解析 JPEG 尺寸（檔頭損毀？）")
+            err = ValueError("無法解析 JPEG 尺寸（檔頭損毀？）")
+            err.en = "The size of the JPEG could not be parsed (is the header damaged?)"
+            raise err
         px_w, px_h = size
         pt_w = round(px_w * PX_TO_PT, 2)
         pt_h = round(px_h * PX_TO_PT, 2)
@@ -130,13 +141,18 @@ def build_pdf_from_jpegs(pages: Sequence[bytes]) -> bytes:
 
 
 def decode_jpeg_payload(payload: str) -> bytes:
-    """把 base64（可含 data URI 前綴）解成 JPEG 位元組。"""
+    """Decode a base64 (it may carry a data URI prefix) into the bytes of a
+    JPEG."""
     text = (payload or "").strip()
     if text.startswith("data:"):
         if "," not in text:
-            raise ValueError("data URI 格式不合法")
+            err = ValueError("data URI 格式不合法")
+            err.en = "The format of the data URI is not valid"
+            raise err
         text = text.split(",", 1)[1]
     try:
         return base64.b64decode(text, validate=False)
     except Exception as exc:  # noqa: BLE001
-        raise ValueError(f"base64 解碼失敗：{exc}") from exc
+        err = ValueError(f"base64 解碼失敗：{exc}")
+        err.en = f"The base64 decoding failed: {exc}"
+        raise err from exc

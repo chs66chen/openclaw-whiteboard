@@ -7,6 +7,11 @@
 
 **Languages:** [English](README.md) · [繁體中文](README.zh-TW.md)
 
+> **Interface language:** the whiteboard UI ships with **Traditional Chinese as the default**
+> and ships with a **language switcher** in the top bar to switch to English at any time.
+> Your choice is remembered in the browser (`localStorage` key `wb.lang`).
+> Source code, comments and API documentation are in English.
+
 ---
 
 ## Features
@@ -21,6 +26,7 @@
 | **Board → deliverable** | Turn a board into a single-page interactive HTML deliverable in one step |
 | **Comment queue** | You select a region and leave a comment; the AI processes the queue in batch and writes back |
 | **Sticky-note grouping** | Notes are clustered by meaning into section frames; timeline / swimlane layouts supported |
+| **Bilingual interface** | Traditional Chinese by default with an in-app switch to English; the choice is remembered per browser |
 
 ## Screenshots
 
@@ -154,7 +160,7 @@ POST /hooks/whiteboard ──► OpenClaw Gateway ──► agent (whiteboard-co
 | `frontend/board.html` | Single-file whiteboard frontend (Excalidraw + toolbar + panels) |
 | `scripts/apply_board.py` | **The only write channel**: spec JSON → applied changes |
 | `skills/whiteboard-collab/SKILL.md` | AI collaboration behavioural rules |
-| `docs/DESIGN.md` | Design summary (revision lock, merge strategy, security boundary, queue flow) |
+| `docs/DESIGN.en.md` | Design summary (revision lock, merge strategy, security boundary, queue flow) |
 
 ## AI Collaboration Flow
 

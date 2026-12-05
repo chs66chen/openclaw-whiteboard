@@ -1,13 +1,13 @@
-"""字元級三方合併（textcrdt）測試。
+"""Tests of the character level three way merge (textcrdt).
 
-背景
+Background
 ----
-同一個文字元素被兩個使用者同時改動時，元素級 LWW（last-write-wins）會讓
-「只動了幾個字」的一方整段被蓋掉。textcrdt 以「雙方共同祖先」為基準做
-字元級三方合併，讓雙方沒動到的字都保留。
+When the same text element is changed by two users at the same time, the element level LWW
+(last-write-wins) makes the side that "only changed a few characters" get overwritten completely.
+textcrdt does a character level three way merge based on the "common ancestor of both sides", so that the characters neither side touched are kept.
 
-注意：伺服器是單一序列化點，因此這是確定性的三方合併，不是去中心化
-op-based CRDT；找不到共同祖先時會退回元素級 LWW。
+Note: the server is a single serialisation point, so this is a deterministic three way merge and not a
+decentralised op-based CRDT; when no common ancestor is found it falls back to the element level LWW.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def _text_el(text, version=1, updated=100.0, **extra):
     return el
 
 
-# ── merge3 基本行為 ────────────────────────────────────────────────
+# --- the basic behaviour of merge3 ---
 def test_merge3_identical_returns_same():
     assert merge3("abc", "abc", "abc") == ("abc", 0)
 
@@ -68,7 +68,7 @@ def test_merge3_only_theirs_changed():
 
 
 def test_merge3_disjoint_edits_both_preserved():
-    # 一方在開頭插入、一方在結尾插入 → 兩者都保留，且無衝突
+    # one side inserts at the beginning, the other at the end -> both are kept, no conflict
     merged, conflicts = merge3("middle", "start middle", "middle end")
     assert merged == "start middle end"
     assert conflicts == 0
@@ -77,7 +77,7 @@ def test_merge3_disjoint_edits_both_preserved():
 def test_merge3_same_position_conflict_is_counted():
     merged, conflicts = merge3("abc", "aXc", "aYc")
     assert conflicts == 1
-    # 衝突時以時間戳較新者為準（ours_ts 預設 0 >= theirs_ts 0 → ours）
+    # on a conflict the newer timestamp wins (ours_ts defaults to 0 >= theirs_ts 0 -> ours)
     assert merged == "aXc"
 
 
@@ -96,7 +96,7 @@ def test_merge3_identical_result_from_both_sides_no_conflict():
 
 def test_merge3_empty_base_acts_as_insert():
     merged, conflicts = merge3("", "abc", "xyz")
-    # 兩方都從空字串新增內容 → 視為衝突，選較新者
+    # both sides add content to an empty string -> that counts as a conflict, the newer one wins
     assert merged in ("abc", "xyz")
     assert conflicts >= 0
 
@@ -143,7 +143,7 @@ def test_merge_element_text_merges_content():
     assert out is not None
     assert conflicts == 0
     assert out["originalText"] == "hello brave world"
-    # 版本必須前進，否則下一輪同步會被當成沒改動
+    # the version must advance, otherwise the next sync is treated as unchanged
     assert out["version"] == 3
 
 
@@ -160,7 +160,7 @@ def test_merge_element_text_keeps_newer_version_carrier():
     theirs = _text_el("hello world", version=2, updated=200.0, strokeColor="#222222")
     out, _ = merge_element_text(ours, theirs, "hello")
     assert out is not None
-    # 載體取版本較新的一側（非文字屬性）
+    # the carrier takes the side with the newer version (the non text attributes)
     assert out["strokeColor"] == "#111111"
     assert out["version"] == 6
 
@@ -174,7 +174,7 @@ def test_merge_element_text_rejects_non_text():
 # ── refit_bound_text ──────────────────────────────────────────────
 def test_refit_bound_text_is_noop_without_container():
     el = _text_el("hello")
-    refit_bound_text([el], el)  # 不應拋錯
+    refit_bound_text([el], el)  # must not raise
 
 
 def test_refit_bound_text_updates_container_height():
@@ -191,5 +191,5 @@ def test_refit_bound_text_updates_container_height():
     el = _text_el("a very long text " * 12, containerId="c1")
     el["boundElements"] = None
     refit_bound_text([container, el], el)
-    # 文字換行後容器高度應被撐大
+    # after the text wraps the container height must grow
     assert container["height"] > 50

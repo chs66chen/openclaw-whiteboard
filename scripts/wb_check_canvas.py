@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""唯讀驗證 data/canvas_output.html：結構、必備標記、資料一致性。"""
+"""Read-only verification of data/canvas_output.html.
+
+Checks the structure, the required markers and the data consistency of the
+generated deliverable.
+"""
 import json
 import re
 import sys
@@ -66,17 +70,19 @@ class Checker(HTMLParser):
         if tag in VOID:
             return
         if not self.stack:
-            self.errors.append("多餘結束標籤 </%s>" % tag)
+            self.errors.append("多餘結束標籤 </%s> (unexpected closing tag)" % tag)
             return
         if self.stack[-1] == tag:
             self.stack.pop()
         else:
             if tag in self.stack:
                 while self.stack and self.stack[-1] != tag:
-                    self.errors.append("未閉合 <%s> (遇 </%s>)" % (self.stack.pop(), tag))
+                    self.errors.append(
+                        "未閉合 <%s> (遇 </%s>) (unclosed element)" % (self.stack.pop(), tag)
+                    )
                 self.stack.pop()
             else:
-                self.errors.append("多餘結束標籤 </%s>" % tag)
+                self.errors.append("多餘結束標籤 </%s> (unexpected closing tag)" % tag)
 
 
 html_text = HTML.read_text(encoding="utf-8")
@@ -86,6 +92,7 @@ c = Checker()
 c.feed(html_text)
 c.close()
 
+print("=== 唯讀驗證 canvas_output.html (read-only verification of canvas_output.html) ===")
 print("bytes:", len(html_text.encode("utf-8")))
 print("unclosed_stack:", c.stack)
 print("parse_errors:", c.errors[:10])
@@ -95,33 +102,42 @@ print("counts: section=%d article=%d li=%d table=%d thead_th=%d th_with_scope=%d
 print("unique_node_ids:", len(set(c.node_ids)), "total_node_elements:", len(c.node_ids))
 
 markers = {
-    "role=region": 'role="region"',
-    "tabindex=0": 'tabindex="0"',
-    "aria-label": 'aria-label="白板成果報告主內容"',
-    "status_live": 'aria-live="polite"',
-    "semantic_table": "<table class=\"inventory\">",
-    "thead": "<thead>",
-    "th_scope": 'scope="col"',
-    "container_query": "@container (width < 600px)",
-    "label_var": "var(--label-n)",
-    "label_rule": "td::before",
-    "balance": "text-wrap: balance",
-    "pretty": "text-wrap: pretty",
-    "view_transition": "document.startViewTransition",
-    "vt_class": "view-transition-class: node-card",
-    "reduced_motion": "prefers-reduced-motion: reduce",
-    "subgrid_or_grid": "display: grid",
+    "role=region": ['role="region"'],
+    "tabindex=0": ['tabindex="0"'],
+    "aria-label": [
+        'aria-label="白板成果報告主內容"',
+        'aria-label="Whiteboard deliverable report main content"',
+    ],
+    "status_live": ['aria-live="polite"'],
+    "semantic_table": ["<table class=\"inventory\">"],
+    "thead": ["<thead>"],
+    "th_scope": ['scope="col"'],
+    "container_query": ["@container (width < 600px)"],
+    "label_var": ["var(--label-n)"],
+    "label_rule": ["td::before"],
+    "balance": ["text-wrap: balance"],
+    "pretty": ["text-wrap: pretty"],
+    "view_transition": ["document.startViewTransition"],
+    "vt_class": ["view-transition-class: node-card"],
+    "reduced_motion": ["prefers-reduced-motion: reduce"],
+    "subgrid_or_grid": ["display: grid"],
 }
-missing = [k for k, v in markers.items() if v not in html_text]
+missing = [k for k, values in markers.items() if not any(v in html_text for v in values)]
 print("missing_markers:", missing)
 
 leftover = re.findall(r"\{\{[^}]*\}\}", html_text)
 print("unresolved_placeholders:", sorted(set(leftover))[:5])
 
+html_lang = "zh-TW"
+lang_match = re.search(r'<html\s+lang="([^"]+)"', html_text)
+if lang_match:
+    html_lang = lang_match.group(1)
+unnamed_node = "(Unnamed node)" if html_lang.startswith("en") else "（未命名節點）"
+
 names = []
 for node in topo.get("nodes", []):
     _t = (node.get("text") or "").strip()
-    names.append(_t.splitlines()[0].strip() if _t else "（未命名節點）")
+    names.append(_t.splitlines()[0].strip() if _t else unnamed_node)
 missing_names = [n for n in names if n and n not in html_text]
 print("missing_node_names:", missing_names)
 sec_titles = [s.get("title") for s in topo.get("sections", [])]

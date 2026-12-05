@@ -1,15 +1,19 @@
-"""網頁連結預覽卡片（Module 3 嵌入 / Module 5 內容）。
+"""The web link preview card (Module 3 embedding / Module 5 content).
 
-**安全重點：防 SSRF。**
-白板服務可對外（僅 Tailscale），但仍可能被用來探測內部網路。
-因此抓取外部網址前必須：
-1. 只允許 http／https（拒絕 file:、gopher:、ftp: 等）。
-2. 解析 DNS 後逐一檢查 IP 是否為公開位址（拒絕 loopback／private／link-local／
-   reserved／multicast）。
-3. **手動處理重新導向**，每一跳都重新驗證（自動導向可繞過第 2 點）。
-4. 限制回應大小與逾時，避免被回應塞爆記憶體。
+**The security focus: the SSRF protection.**
+The whiteboard service can be exposed to the outside (Tailscale only), but it
+could still be used to probe the internal network.
+Therefore, before an external URL is fetched, it is necessary to:
+1. Only allow http/https (reject file:, gopher:, ftp: and so on).
+2. Resolve the DNS and then check every IP to see whether it is a public
+   address (reject loopback/private/link-local/reserved/multicast).
+3. **Handle the redirects manually**, validating every hop again (the
+   automatic redirects could bypass the point 2).
+4. Limit the size of the response and the timeout, to avoid flooding the
+   memory with a response.
 
-縮圖同樣要走這套驗證，並限制大小。
+The thumbnail goes through the same validation, and its size is limited as
+well.
 """
 from __future__ import annotations
 
@@ -29,7 +33,16 @@ USER_AGENT = "OpenClaw-Whiteboard/1.0 (+link-preview)"
 
 
 class UnsafeUrl(ValueError):
-    """網址不允許抓取（SSRF 防護）。"""
+    """The URL must not be fetched (the SSRF protection).
+
+    The ``en`` attribute carries the English twin of the message, so that the
+    caller can build a bilingual error payload.
+    """
+
+    def __init__(self, zh: str, en: str = "") -> None:
+        super().__init__(zh)
+        self.zh = zh
+        self.en = en or zh
 
 
 def _is_public_ip(ip: ipaddress._BaseAddress) -> bool:
@@ -44,30 +57,43 @@ def _is_public_ip(ip: ipaddress._BaseAddress) -> bool:
 
 
 def validate_public_url(url: str) -> str:
-    """驗證網址可安全抓取；通過則回傳正規化網址。"""
+    """Validate that the URL can safely be fetched; return the normalized URL
+    when it passes."""
     raw = (url or "").strip()
     if not raw:
-        raise UnsafeUrl("網址不可為空")
+        raise UnsafeUrl("網址不可為空", "The URL must not be empty")
     if "://" not in raw:
         raw = "https://" + raw
     parsed = urlsplit(raw)
     if parsed.scheme not in ("http", "https"):
-        raise UnsafeUrl(f"不允許的協定：{parsed.scheme}")
+        raise UnsafeUrl(
+            f"不允許的協定：{parsed.scheme}",
+            f"The scheme is not allowed: {parsed.scheme}",
+        )
     host = parsed.hostname
     if not host:
-        raise UnsafeUrl("網址缺少主機名")
+        raise UnsafeUrl("網址缺少主機名", "The URL has no host name")
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
     except socket.gaierror as exc:
-        raise UnsafeUrl(f"DNS 解析失敗：{host}") from exc
+        raise UnsafeUrl(
+            f"DNS 解析失敗：{host}",
+            f"The DNS resolution failed: {host}",
+        ) from exc
     for info in infos:
         addr = info[4][0]
         try:
             ip = ipaddress.ip_address(addr)
         except ValueError:
-            raise UnsafeUrl(f"無法解析的位址：{addr}")
+            raise UnsafeUrl(
+                f"無法解析的位址：{addr}",
+                f"The address could not be parsed: {addr}",
+            )
         if not _is_public_ip(ip):
-            raise UnsafeUrl(f"拒絕存取內部／保留位址：{addr}")
+            raise UnsafeUrl(
+                f"拒絕存取內部／保留位址：{addr}",
+                f"Refusing to access an internal or reserved address: {addr}",
+            )
     return raw
 
 
@@ -87,13 +113,14 @@ def _clean_text(value: str, limit: int = 300) -> str:
 
 
 _YT_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
-# 查詢字串可能是 "v=xxx"（開頭，沒有 ? 或 &）或 "a=1&v=xxx"
+# The query string can be "v=xxx" (at the beginning, without a ? or a &) or
+# "a=1&v=xxx"
 _YT_ID_RE = re.compile(r"(?:^|[?&])v=([A-Za-z0-9_-]{6,20})")
 _YT_PATH_RE = re.compile(r"^/([A-Za-z0-9_-]{6,20})")
 
 
 def detect_youtube(url: str) -> Optional[str]:
-    """從 YouTube 網址取出影片 ID；不是 YouTube 回 None。"""
+    """Extract the video id from a YouTube URL; None when it is not YouTube."""
     parsed = urlsplit(url or "")
     host = (parsed.hostname or "").lower()
     if host not in _YT_HOSTS:
@@ -112,7 +139,7 @@ def detect_youtube(url: str) -> Optional[str]:
 
 
 def extract_metadata(html: str) -> Dict[str, str]:
-    """從 HTML 抽出 title / description / og:image / site name。"""
+    """Extract the title / description / og:image / site name from the HTML."""
     meta: Dict[str, str] = {}
     for match in _META_RE.finditer(html or ""):
         key = (match.group(1) or "").strip().lower()
@@ -144,7 +171,8 @@ async def _fetch_follow(
     url: str,
     max_bytes: int,
 ) -> Tuple[bytes, str, str]:
-    """手動處理重新導向的抓取；每一跳都重新做 SSRF 驗證。"""
+    """Fetch with a manual handling of the redirects; every hop is validated
+    against the SSRF rules again."""
     current = url
     for _hop in range(MAX_REDIRECTS + 1):
         safe = validate_public_url(current)
@@ -152,7 +180,10 @@ async def _fetch_follow(
             if resp.status_code in (301, 302, 303, 307, 308):
                 location = resp.headers.get("location")
                 if not location:
-                    raise UnsafeUrl("重新導向缺少 Location")
+                    raise UnsafeUrl(
+                        "重新導向缺少 Location",
+                        "The redirect has no Location header",
+                    )
                 current = urljoin(safe, location)
                 continue
             resp.raise_for_status()
@@ -163,15 +194,23 @@ async def _fetch_follow(
                 chunks.append(chunk)
                 total += len(chunk)
                 if total > max_bytes:
-                    raise ValueError("回應內容超過大小上限")
+                    err = ValueError("回應內容超過大小上限")
+                    err.en = (
+                        "The content of the response is over the size limit"
+                    )
+                    raise err
             return b"".join(chunks), content_type, str(resp.url)
-    raise UnsafeUrl("重新導向次數過多")
+    raise UnsafeUrl(
+        "重新導向次數過多",
+        "There were too many redirects",
+    )
 
 
 async def fetch_link_card(url: str) -> Dict[str, Any]:
-    """抓取網址並回傳預覽資訊。
+    """Fetch a URL and return the preview information.
 
-    回傳：{url, final_url, title, description, site_name, image_data_url, image_mime}
+    Returns: {url, final_url, title, description, site_name, image_data_url,
+    image_mime}
     """
     safe = validate_public_url(url)
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=2)
@@ -202,14 +241,16 @@ async def fetch_link_card(url: str) -> Dict[str, Any]:
                         + base64.b64encode(img_bytes).decode("ascii")
                     )
             except Exception:  # noqa: BLE001
-                # 縮圖抓不到不影響預覽卡片本身
+                # A thumbnail that cannot be fetched does not affect the
+                # preview card itself
                 image_data_url = None
                 image_mime = None
 
     parsed = urlsplit(final_url)
     youtube_id = detect_youtube(final_url)
     if youtube_id:
-        # YouTube：標題與縮圖都由影片 ID 決定，不依賴頁面 HTML
+        # YouTube: the title and the thumbnail are both determined by the
+        # video id, they do not depend on the HTML of the page
         thumb_url = f"https://img.youtube.com/vi/{youtube_id}/hqdefault.jpg"
         try:
             img_bytes, _img_type, _ = await _fetch_follow(client, thumb_url, MAX_IMAGE_BYTES)
@@ -223,7 +264,7 @@ async def fetch_link_card(url: str) -> Dict[str, Any]:
         except Exception:  # noqa: BLE001
             image_data_url = None
             image_mime = None
-        meta["title"] = meta.get("title") or f"YouTube 影片 {youtube_id}"
+        meta["title"] = meta.get("title") or f"YouTube 影片 {youtube_id} / YouTube video {youtube_id}"
     return {
         "url": safe,
         "final_url": final_url,

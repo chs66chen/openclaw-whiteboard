@@ -1,22 +1,32 @@
-"""待辦清單與程式碼區塊元素（Excalidraw 無原生富文字塊，自製）。
+"""The todo list and the code block elements (Excalidraw has no native rich
+text block, they are made by hand).
 
-為什麼自製
-----------
-Excalidraw 0.17.6 **沒有** markdown／待辦清單／程式碼區塊（UMD bundle 實測
-`markdown` 關鍵字出現 0 次），只有矩形、線、橢圓、文字等基本圖元。
-因此這兩種「塊」以既有圖元組合而成。
+Why they are made by hand
+-------------------------
+Excalidraw 0.17.6 **has no** markdown / todo list / code block (the keyword
+`markdown` appears 0 times in the UMD bundle), only the basic primitives like
+the rectangle, the line, the ellipse and the text.
+Therefore these two "blocks" are composed of the existing primitives.
 
-造型來源（網路搜尋結果，MIT 授權的 Excalidraw Libraries）
---------------------------------------------------------
-- **待辦清單勾選框**：marwinburesch/html-input-elements 的 `chekbox` 項目
-  —— 矩形 + 兩條白線構成的勾號（綠底 `#12b886`）。
-- **程式碼區塊外框**：cengizhanparlak/code-essentials 的 `long code block`
-  —— 外層矩形 + 左側黑色窄條（行號欄）。
+The source of the look (found on the web, the MIT licensed Excalidraw
+Libraries)
+----------------------------------------------------------------------
+- **The checkbox of the todo list**: the `chekbox` item of
+  marwinburesch/html-input-elements
+  - a rectangle + two white lines that form the check mark (green background
+  `#12b886`).
+- **The frame of the code block**: the `long code block` of
+  cengizhanparlak/code-essentials
+  - an outer rectangle + a narrow black bar on the left (the line number
+  gutter).
 
-本模組沿用同樣的配色與比例，並補上兩件 library 沒有的東西：
-- 可被 AI 與 UI 直接建立（元素 id 與 customData 有穩定結構）；
-- 程式碼用 Excalidraw 的 **Cascadia 等寬字體**（fontFamily 3），
-  行高比例 1.2（bundle 實測 Virgil 1.25 / Helvetica 1.15 / Cascadia 1.2）。
+This module reuses the same colours and proportions, and adds the two things
+that the libraries do not have:
+- they can be created directly by the AI and by the UI (the element ids and
+  the customData have a stable structure);
+- the code uses the **Cascadia monospace font** of Excalidraw (fontFamily 3),
+  with a line height ratio of 1.2 (measured in the bundle: Virgil 1.25 /
+  Helvetica 1.15 / Cascadia 1.2).
 """
 
 from __future__ import annotations
@@ -32,7 +42,7 @@ from elements import (
     text,
 )
 
-# ── 待辦清單 ───────────────────────────────────────────────────────
+# ── The todo list ──────────────────────────────────────────────────
 TODO_CHECKBOX_SIZE = 18
 TODO_ROW_HEIGHT = 30
 TODO_PADDING = 16
@@ -44,15 +54,16 @@ TODO_UNCHECKED_STROKE = "#868e96"
 TODO_CHECK_MARK_STROKE = "#ffffff"
 TODO_FONT_SIZE = 16
 
-# ── 程式碼區塊 ─────────────────────────────────────────────────────
+# ── The code block ─────────────────────────────────────────────────
 CODE_BG = "#1e1e1e"
 CODE_STROKE = "#343a40"
 CODE_GUTTER_BG = "#000000"        # library: code-essentials / long code block
 CODE_GUTTER_TEXT = "#868e96"
 CODE_TEXT_COLOR = "#f8f9fa"
 CODE_FONT_SIZE = 14
-CODE_FONT_FAMILY = 3              # Cascadia（等寬）
-CODE_LINE_HEIGHT = 1.2            # bundle 實測：Cascadia 的行高比例
+CODE_FONT_FAMILY = 3              # Cascadia (monospace)
+CODE_LINE_HEIGHT = 1.2            # measured in the bundle: the line height
+                                  # ratio of Cascadia
 CODE_PADDING = 14
 CODE_GUTTER_WIDTH = 34
 CODE_MIN_WIDTH = 240.0
@@ -69,7 +80,8 @@ def _line(
     stroke_width: int = 2,
     group_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """建立 Excalidraw 的線元素（points 相對元素左上角）。"""
+    """Create the Excalidraw line element (the points are relative to the top
+    left corner of the element)."""
     return {
         "id": el_id,
         "type": "line",
@@ -113,9 +125,10 @@ def _checkbox(
     done: bool,
     group_id: str,
 ) -> List[Dict[str, Any]]:
-    """勾選框：矩形（已勾為綠底）+ 兩條白線構成的 ✓。
+    """The checkbox: a rectangle (green background when it is checked) plus
+    the two white lines that form the ✓.
 
-    造型取自 marwinburesch/html-input-elements 的 `chekbox` 項目。
+    The look comes from the `chekbox` item of marwinburesch/html-input-elements.
     """
     size = TODO_CHECKBOX_SIZE
     box = rectangle(
@@ -134,7 +147,8 @@ def _checkbox(
     out = [box]
     if not done:
         return out
-    # ✓：短線右下 + 長線右上（bbox 相對座標）
+    # ✓: the short line at the bottom right + the long line at the top right
+    # (the bounding box relative coordinates)
     out.append(
         _line(
             el_id + "_k1",
@@ -172,16 +186,20 @@ def make_todo_list(
     width: float = 280.0,
     title: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """建立待辦清單。
+    """Create a todo list.
 
-    items：字串或 `{"text": ..., "done": bool}` 物件（可省略 done）。
-    回傳的元素（id 具穩定結構，AI 與 UI 都能再操作）：
+    items: a string or a `{"text": ..., "done": bool}` object (the done can be
+    omitted).
+    The returned elements (the ids have a stable structure, so that both the
+    AI and the UI can manipulate them again):
 
-    - `<list_id>`         外框 rectangle（customData 記錄正規化後的項目清單）
-    - `<list_id>_t`        標題文字（若有 title）
-    - `<list_id>_cb<i>`    第 i 列勾選框 rectangle
-    - `<list_id>_cb<i>_k1/_k2` 勾號的兩條線（僅 done=true 時存在）
-    - `<list_id>_tx<i>`    第 i 列文字
+    - `<list_id>`         the outer rectangle (the customData records the
+      normalized list of the items)
+    - `<list_id>_t`        the title text (when there is a title)
+    - `<list_id>_cb<i>`    the checkbox rectangle of the row i
+    - `<list_id>_cb<i>_k1/_k2` the two lines of the check mark (only when
+      done=true)
+    - `<list_id>_tx<i>`    the text of the row i
     """
     rows: List[Dict[str, Any]] = []
     for raw in items or []:
@@ -270,7 +288,8 @@ def make_todo_list(
 
 
 def _code_width(text_lines: Sequence[str], font_size: int) -> float:
-    """程式碼不換行 → 以最長行像素寬度決定容器寬度。"""
+    """The code does not wrap -> the width of the container is decided by the
+    pixel width of the longest line."""
     longest = 0.0
     for line in text_lines:
         w = sum(_char_width(ch, font_size) for ch in line)
@@ -286,12 +305,14 @@ def make_code_block(
     width: Optional[float] = None,
     show_line_numbers: bool = True,
 ) -> List[Dict[str, Any]]:
-    """建立程式碼區塊。
+    """Create a code block.
 
-    造型取自 cengizhanparlak/code-essentials 的 `long code block`
-    （外框 + 左側黑色行號欄），文字改用 Cascadia 等寬字體。
+    The look comes from the `long code block` of cengizhanparlak/code-essentials
+    (the outer frame + the black line number gutter on the left), and the text
+    uses the Cascadia monospace font.
 
-    程式碼**不換行**（換行會破壞縮排語意），容器寬度依最長行自動撐開。
+    The code **does not wrap** (a wrapping would break the semantics of the
+    indentation), and the width of the container grows with the longest line.
     """
     content = code.replace("\r\n", "\n").replace("\r", "\n")
     lines = content.split("\n")
@@ -369,7 +390,8 @@ def make_code_block(
     body["fontFamily"] = CODE_FONT_FAMILY
     body["lineHeight"] = CODE_LINE_HEIGHT
     body["groupIds"] = [group_id]
-    # 以足夠寬度量測 → 不產生自動換行（保持原始縮排）
+    # The measurement uses a width that is large enough -> no automatic
+    # wrapping is produced (the original indentation is kept)
     _, _, wrapped = measure_text(content, CODE_FONT_SIZE, max(inner_w, need_w))
     body["text"] = wrapped
     out.append(body)

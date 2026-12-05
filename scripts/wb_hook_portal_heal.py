@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
-"""白板入口自癒：透過 Gateway 的 /hooks/agent 觸發回合重開 Portal 入口。
+"""Self-heal for the whiteboard entry point.
 
-為什麼需要這支腳本：
-- 官方文件：every portal ends when the Gateway restarts
-- Gateway 是 systemd 服務（Restart=always）→ 每次重啟都會清空所有 Portal
-- Control UI 的「入口」頁顯示的就是這些已開啟的 Portal → 重啟後入口就不見了
-- cron 的 agentTurn 帶 senderIsOwner=false → 無法呼叫 portal 工具（owner 授權會擋）
-- 因此自癒走 /hooks/agent：該路徑能以 owner 身分驅動回合
+Trigger a turn through the Gateway's /hooks/agent to reopen the Portal entry
+point.
 
-Token 來源：白板專屬 token（~/.config/openclaw/whiteboard.env 的 OPENCLAW_HOOKS_TOKEN）
-—— 白板服務一直用它呼叫 /hooks/whiteboard 且成功，是 Gateway 實際驗證的值。
+Why this script exists:
+- official docs: every portal ends when the Gateway restarts
+- the Gateway is a systemd service (Restart=always) -> every restart wipes
+  all Portals
+- the Control UI "entries" page lists exactly those open Portals -> after a
+  restart the entries are gone
+- the cron agentTurn carries senderIsOwner=false -> it cannot call the portal
+  tool (the owner authorization blocks it)
+- therefore the self-heal goes through /hooks/agent: that path can drive a
+  turn with the owner identity
+
+Token source: the whiteboard-specific token (OPENCLAW_HOOKS_TOKEN in
+~/.config/openclaw/whiteboard.env) -- the whiteboard service has always
+called /hooks/whiteboard with it and succeeded, so it is the value the
+Gateway actually verifies.
 """
 from __future__ import annotations
 
@@ -24,20 +33,29 @@ GW = os.environ.get("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789")
 WHITEBOARD_ENV = pathlib.Path.home() / ".config" / "openclaw" / "whiteboard.env"
 PORT = 18790
 WPATH = "/board"
-TITLE = "OpenClaw 互動白板"
-# 現行入口網址落地檔：Portal 的 hostname/port/token 每次重開都會變，
-# Gateway 端不落地保存（實測 ~/.openclaw 下無任何持久化 token），
-# 因此這份檔案是「現行入口網址」的唯一來源，白板後端與前端都讀它。
+# The Portal title is an external identifier: the stored value stays as it is
+# (the Control UI entry is labelled by the frontend). The English counterpart
+# is documented next to it.
+TITLE = {
+    "title": "OpenClaw 互動白板",
+    "title_en": "OpenClaw Interactive Whiteboard",
+}
+# Landing file for the current entry URL: the Portal hostname/port/token
+# change on every reopen and the Gateway does not persist them (measured: no
+# persisted token under ~/.openclaw), so this file is the single source of
+# truth for the "current entry URL"; both the whiteboard backend and the
+# frontend read it.
 URL_FILE = pathlib.Path(
     str(Path(__file__).resolve().parent.parent / "data" / "portal_url.json")
 )
 
 
 def hook_token() -> str:
-    """Gateway 實際驗證的 hook token。
+    """The hook token that the Gateway actually verifies.
 
-    openclaw.json 的 hooks.token 與 ~/.env 的 OPENCLAW_HOOKS_TOKEN 都不是 Gateway
-    驗證的值（實測 401）；白板專屬 env 裡的才是。
+    Neither the hooks.token in openclaw.json nor the OPENCLAW_HOOKS_TOKEN in
+    ~/.env is the value the Gateway verifies (measured: 401); only the one in
+    the whiteboard-specific env file is.
     """
     if WHITEBOARD_ENV.exists():
         for line in WHITEBOARD_ENV.read_text().splitlines():
@@ -74,19 +92,22 @@ def post(path: str, payload: dict, token: str, timeout: int = 300) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dry-run", action="store_true", help="只印出 payload 不送出")
+    ap.add_argument(
+        "--dry-run", action="store_true",
+        help="只印出 payload 不送出 (print the payload without sending it)",
+    )
     args = ap.parse_args()
 
     tok = hook_token()
     if not tok:
-        print("找不到 hook token")
+        print("找不到 hook token (hook token not found)")
         return 1
 
     message = (
         "白板入口自癒任務。請只做一件事：使用 portal 工具。"
         "先用 action=list 列出目前 Portals；"
         "若 port " + str(PORT) + " 不存在，就用 action=open、port=" + str(PORT) + "、"
-        "path=" + WPATH + "、title=" + TITLE + " 開啟它；"
+        "path=" + WPATH + "、title=" + TITLE["title"] + " 開啟它；"
         "若已存在則不要重開（避免 listen port 變動）。"
         "接著把 port " + str(PORT) + " 這個 Portal 的完整網址寫入檔案 "
         + str(URL_FILE) + "，"
@@ -96,6 +117,23 @@ def main() -> int:
         "原因是 Portal 的 hostname/port/token 每次 Gateway 重啟都會變，Gateway 端不落地保存，"
         "所以這份檔案是現行入口網址的唯一來源，白板前端會讀它顯示與複製。"
         "完成後回報一句結果，不要做其他事。"
+        " / "
+        "Whiteboard entry self-heal task. Do exactly one thing: use the portal "
+        "tool. First list the current Portals with action=list; "
+        "if port " + str(PORT) + " does not exist, open it with action=open, "
+        "port=" + str(PORT) + ", path=" + WPATH + ", title=" + TITLE["title"] + "; "
+        "if it already exists do not reopen it (that would change the listen "
+        "port). Then write the full URL of the port " + str(PORT) + " Portal "
+        "into the file " + str(URL_FILE) + ", "
+        "as JSON: {\"url\": \"<the url field returned by the portal tool, "
+        "including the openclaw_portal token>\", "
+        "\"updatedAt\": \"<ISO8601 timestamp>\"}. "
+        "Always use the url field that contains the token, never publicUrl "
+        "(publicUrl has no token). The Portal hostname/port/token change on "
+        "every Gateway restart and the Gateway does not persist them, so this "
+        "file is the single source of truth for the current entry URL and the "
+        "whiteboard frontend reads it to display and copy the URL. "
+        "Report one result line when you are done and do nothing else."
     )
     payload = {
         "message": message,

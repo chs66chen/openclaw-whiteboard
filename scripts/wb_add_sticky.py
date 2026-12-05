@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""在白板新增一張便利貼（使用 elements.py 產生器，revision +1，原子寫入）。
+"""Add a sticky note to the whiteboard.
 
-用法：wb_add_sticky.py "<便利貼文字>" [x] [y] [色碼]
+The sticky note is built with the elements.py generators; the state is written
+atomically and the revision is bumped by 1.
+
+Usage: wb_add_sticky.py "<sticky note text>" [x] [y] [color]
 """
 from __future__ import annotations
 
@@ -34,7 +37,10 @@ def occupied(elements):
 
 
 def place(elements):
-    """避開既有元素：優先既有物件下方（+100）或右側（+120）。"""
+    """Pick a position that avoids the existing elements.
+
+    Prefer a spot below an existing object (+100) or to its right (+120).
+    """
     rects = occupied(elements)
     candidates = []
     for e in elements:
@@ -54,7 +60,7 @@ def place(elements):
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: wb_add_sticky.py <text> [x] [y] [color]")
+        print("用法 (usage): wb_add_sticky.py <text> [x] [y] [color]")
         return 1
     text = sys.argv[1]
     color = sys.argv[4] if len(sys.argv) > 4 else STICKY_COLORS[0]
@@ -79,9 +85,11 @@ def main() -> int:
 
     new_elements = make_sticky(sticky_id, text_id, x, y, W, H, text, color=color)
 
-    # 寫入一律走 boardio：跨行程 flock + 同步更新 elements_hash。
-    # 直接改檔不會取得鎖、也不會更新 elements_hash → 被判定為「未經流程的改檔」
-    # → 對外 revision +1 → 對所有用戶端製造假衝突。
+    # Every write goes through boardio: the cross-process flock + the
+    # synchronized elements_hash update. Editing the file directly takes no
+    # lock and does not update elements_hash -> it is detected as an
+    # out-of-process edit -> the public revision jumps by 1 -> every client
+    # sees a false conflict.
     def _merge(existing, _current):
         return list(existing) + list(new_elements)
 
@@ -92,12 +100,14 @@ def main() -> int:
             path=STATE_FILE,
         )
     except boardio.RevisionConflict as exc:
-        print("REVISION_CONFLICT current=%s（請重新執行）" % exc.current_revision)
+        print("REVISION_CONFLICT current=%s（請重新執行 / please run again）"
+              % exc.current_revision)
         return 1
 
     topology = rebuild_topology(state, topo.get("selected_ids") or [])
     write_json_atomic(TOPO_FILE, topology)
 
+    print("=== 新增便利貼 (add a sticky note) ===")
     print("REVISION", state["revision"])
     print("STICKY", sticky_id, text_id, "x=%.0f y=%.0f" % (x, y), "color", color)
     print("TOTAL_ELEMENTS", len(state["elements"]))

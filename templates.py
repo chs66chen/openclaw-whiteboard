@@ -1,15 +1,20 @@
-"""範本庫（Module 5）與 Markdown → Excalidraw 元素轉換。
+"""The template library (Module 5) and the Markdown to Excalidraw element
+conversion.
 
-為什麼在後端做：
-範本元素必須經過 elements.normalize_elements() 的正規化（綁定文字高度、
-lineHeight 比例、baseline 相關欄位）才能正確渲染。若在前端組字串再丟進
-場景，會重演「方塊沒有文字」的缺陷。
+Why it is done on the backend:
+The elements of a template have to go through the normalization of
+elements.normalize_elements() (the height of the bound text, the lineHeight
+ratio, the fields related to the baseline) before they render correctly. If
+the strings were assembled in the frontend and then dropped into the scene,
+the defect of the "box without any text" would happen again.
 
-因此流程是：前端 POST /api/board/template → 後端產生元素 → 前端把元素
-併入目前場景 → 走一般同步路徑寫回。
+Therefore the flow is: the frontend POSTs /api/board/template -> the backend
+produces the elements -> the frontend merges the elements into the current
+scene -> they are written back through the normal sync path.
 
-範本座標一律從 (origin_x, origin_y) 起算，元素 id 前綴帶 template id，
-避免與既有元素撞 id。
+The coordinates of a template always start at (origin_x, origin_y), and the
+prefix of the element ids carries the template id, so that they never collide
+with the existing elements.
 """
 from __future__ import annotations
 
@@ -35,12 +40,16 @@ _UID_SEQ = itertools.count()
 
 
 def _uid(prefix: str, *parts: Any) -> str:
-    """產生唯一且不與既有元素衝突的 id。
+    """Generate an id that is unique and does not collide with the existing
+    elements.
 
-    為什麼需要序號與隨機片段：
-    - 只用毫秒時間戳會撞 id —— 同一毫秒內產生的多個元素會拿到**同一個 id**，
-      後者覆蓋前者（實測：流程圖 5 個節點只留下 1 個，文字全變成「結束」）。
-    - 序號保證同一行程內唯一；隨機片段保證跨行程唯一。
+    Why a sequence number and a random fragment are needed:
+    - A millisecond timestamp alone collides: several elements created in the
+      same millisecond get **the same id**, and the latter overwrites the
+      former (measured: only 1 of the 5 nodes of a flowchart survived, and all
+      the texts became "End").
+    - The sequence number guarantees the uniqueness inside the same process;
+      the random fragment guarantees the uniqueness across the processes.
     """
     stamp = int(time.time() * 1000)
     seq = next(_UID_SEQ)
@@ -51,33 +60,37 @@ def _uid(prefix: str, *parts: Any) -> str:
 
 TEMPLATES: Dict[str, Dict[str, Any]] = {
     "swot": {
-        "name": "SWOT 分析",
-        "desc": "四象限：優勢／劣勢／機會／威脅",
+        "name": "SWOT 分析 / SWOT analysis",
+        "desc": "四象限：優勢／劣勢／機會／威脅 / "
+                "Four quadrants: strengths/weaknesses/opportunities/threats",
         "emoji": "🧭",
     },
     "kanban": {
-        "name": "看板 Kanban",
-        "desc": "待辦／進行中／待驗收／完成",
+        "name": "看板 Kanban / Kanban board",
+        "desc": "待辦／進行中／待驗收／完成 / "
+                "To do/in progress/to be accepted/done",
         "emoji": "📋",
     },
     "mindmap": {
-        "name": "心智圖",
-        "desc": "中心主題 + 四個分支",
+        "name": "心智圖 / Mind map",
+        "desc": "中心主題 + 四個分支 / A central topic and four branches",
         "emoji": "🧠",
     },
     "journey": {
-        "name": "使用者旅程地圖",
-        "desc": "五階段橫向流程",
+        "name": "使用者旅程地圖 / User journey map",
+        "desc": "五階段橫向流程 / A horizontal flow of five stages",
         "emoji": "🚶",
     },
     "flowchart": {
-        "name": "流程圖",
-        "desc": "開始 → 步驟 → 判斷 → 結束",
+        "name": "流程圖 / Flowchart",
+        "desc": "開始 → 步驟 → 判斷 → 結束 / "
+                "Start -> step -> decision -> end",
         "emoji": "🔀",
     },
     "architecture": {
-        "name": "系統架構圖",
-        "desc": "前端／後端／資料層三層",
+        "name": "系統架構圖 / System architecture diagram",
+        "desc": "前端／後端／資料層三層 / "
+                "The frontend, the backend and the data layers",
         "emoji": "🏗",
     },
 }
@@ -88,10 +101,10 @@ TEMPLATE_IDS = list(TEMPLATES.keys())
 def _swot(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     quads = [
-        ("優勢 Strengths", 0, 0, "#b2f2bb"),
-        ("劣勢 Weaknesses", 1, 0, "#ffc9c9"),
-        ("機會 Opportunities", 0, 1, "#a5d8ff"),
-        ("威脅 Threats", 1, 1, "#ffec99"),
+        ("優勢 / Strengths", 0, 0, "#b2f2bb"),
+        ("劣勢 / Weaknesses", 1, 0, "#ffc9c9"),
+        ("機會 / Opportunities", 0, 1, "#a5d8ff"),
+        ("威脅 / Threats", 1, 1, "#ffec99"),
     ]
     for title, col, row, color in quads:
         x = ox + col * 560
@@ -105,7 +118,8 @@ def _swot(ox: float, oy: float) -> List[Dict[str, Any]]:
             els.extend(
                 make_sticky(
                     bid, nid, x + 30, y + 70 + i * 96, 460, 80,
-                    f"點擊寫入第 {i + 1} 點", color=color,
+                    f"點擊寫入第 {i + 1} 點 / Click to write the point {i + 1}",
+                    color=color,
                 )
             )
     return els
@@ -114,8 +128,8 @@ def _swot(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _kanban(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     cols = [
-        ("待辦", "#e9ecef"), ("進行中", "#a5d8ff"),
-        ("待驗收", "#ffec99"), ("完成", "#b2f2bb"),
+        ("待辦 / To do", "#e9ecef"), ("進行中 / In progress", "#a5d8ff"),
+        ("待驗收 / To be accepted", "#ffec99"), ("完成 / Done", "#b2f2bb"),
     ]
     for i, (title, color) in enumerate(cols):
         x = ox + i * 340
@@ -128,7 +142,7 @@ def _kanban(ox: float, oy: float) -> List[Dict[str, Any]]:
             els.extend(
                 make_box_with_text(
                     bid, nid, x + 20, oy + 70 + j * 140, 260, 110,
-                    f"卡片 {j + 1}", background_color=color,
+                    f"卡片 {j + 1} / Card {j + 1}", background_color=color,
                 )
             )
     return els
@@ -138,8 +152,17 @@ def _mindmap(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     cid = _uid("tpl_mm_center")
     ctid = _uid("tpl_mm_centert")
-    els.extend(make_box_with_text(cid, ctid, ox + 360, oy + 220, 240, 100, "中心主題"))
-    branches = ["分支 A", "分支 B", "分支 C", "分支 D"]
+    els.extend(
+        make_box_with_text(
+            cid, ctid, ox + 360, oy + 220, 240, 100, "中心主題 / Central topic"
+        )
+    )
+    branches = [
+        "分支 A / Branch A",
+        "分支 B / Branch B",
+        "分支 C / Branch C",
+        "分支 D / Branch D",
+    ]
     for i, label in enumerate(branches):
         bx = ox + (860 if i % 2 == 0 else 0)
         by = oy + 60 + (i // 2) * 260
@@ -159,8 +182,9 @@ def _mindmap(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _journey(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     stages = [
-        ("認知", "#e9ecef"), ("考慮", "#a5d8ff"), ("購買", "#ffec99"),
-        ("使用", "#b2f2bb"), ("推薦", "#d0bfff"),
+        ("認知 / Awareness", "#e9ecef"), ("考慮 / Consideration", "#a5d8ff"),
+        ("購買 / Purchase", "#ffec99"),
+        ("使用 / Usage", "#b2f2bb"), ("推薦 / Advocacy", "#d0bfff"),
     ]
     for i, (title, color) in enumerate(stages):
         x = ox + i * 320
@@ -173,7 +197,8 @@ def _journey(ox: float, oy: float) -> List[Dict[str, Any]]:
             els.extend(
                 make_box_with_text(
                     cid, ctid, x, oy + 160 + j * 110, 260, 90,
-                    f"情緒 / 行為 {j + 1}", background_color="#ffffff",
+                    f"情緒 / 行為 {j + 1} / Emotion or behaviour {j + 1}",
+                    background_color="#ffffff",
                 )
             )
         if i < len(stages) - 1:
@@ -185,11 +210,11 @@ def _journey(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _flowchart(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     nodes = [
-        ("開始", "#b2f2bb", "ellipse"),
-        ("步驟 1", "#a5d8ff", "rectangle"),
-        ("判斷？", "#ffec99", "diamond"),
-        ("步驟 2", "#a5d8ff", "rectangle"),
-        ("結束", "#ffc9c9", "ellipse"),
+        ("開始 / Start", "#b2f2bb", "ellipse"),
+        ("步驟 1 / Step 1", "#a5d8ff", "rectangle"),
+        ("判斷？ / Decision?", "#ffec99", "diamond"),
+        ("步驟 2 / Step 2", "#a5d8ff", "rectangle"),
+        ("結束 / End", "#ffc9c9", "ellipse"),
     ]
     ids: List[str] = []
     for i, (label, color, shape) in enumerate(nodes):
@@ -202,7 +227,8 @@ def _flowchart(ox: float, oy: float) -> List[Dict[str, Any]]:
             bind_text(box, label_el)
             els.extend([box, label_el])
         elif shape == "ellipse":
-            # 流程起終節用橢圓（Excalidraw 的 ellipse 類型）
+            # The start and the end nodes of a flow use an ellipse (the ellipse
+            # type of Excalidraw)
             box = rectangle(bid, ox, oy + i * 170, 240, 110, color, "#1e1e1e")
             box["type"] = "ellipse"
             box["roundness"] = None
@@ -222,9 +248,9 @@ def _flowchart(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _architecture(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     layers = [
-        ("前端層", ["Web App", "行動端", "桌面殼"]),
-        ("後端層", ["API Gateway", "應用服務", "任務排程"]),
-        ("資料層", ["PostgreSQL", "快取", "物件儲存"]),
+        ("前端層 / Frontend layer", ["Web App", "行動端 / Mobile", "桌面殼 / Desktop shell"]),
+        ("後端層 / Backend layer", ["API Gateway", "應用服務 / Application service", "任務排程 / Task scheduler"]),
+        ("資料層 / Data layer", ["PostgreSQL", "快取 / Cache", "物件儲存 / Object storage"]),
     ]
     for li, (title, comps) in enumerate(layers):
         y = oy + li * 300
@@ -251,7 +277,7 @@ _BUILDERS = {
 
 
 def build_template(template_id: str, origin_x: float = 0.0, origin_y: float = 0.0) -> List[Dict[str, Any]]:
-    """產生指定範本的元素清單。"""
+    """Produce the list of the elements of the given template."""
     builder = _BUILDERS.get(template_id)
     if builder is None:
         raise KeyError(template_id)
@@ -259,7 +285,8 @@ def build_template(template_id: str, origin_x: float = 0.0, origin_y: float = 0.
 
 
 def template_catalog() -> List[Dict[str, Any]]:
-    """範本目錄（給前端範本庫面板）。"""
+    """The catalog of the templates (for the template panel of the
+    frontend)."""
     return [
         {"id": tid, "name": meta["name"], "desc": meta["desc"], "emoji": meta["emoji"]}
         for tid, meta in TEMPLATES.items()
@@ -278,14 +305,16 @@ def markdown_to_elements(
     origin_y: float = 0.0,
     width: float = 720.0,
 ) -> List[Dict[str, Any]]:
-    """把 Markdown 轉成 Excalidraw 元素。
+    """Convert a Markdown into Excalidraw elements.
 
-    支援：
-    - # 標題 → 標題文字（字級依層級遞減）
-    - - [ ] 待辦 / - [x] 完成 → 方框符號清單（用 [ ] / [x]，避免字型缺字）
-    - - 項目 → 項目符號清單
-    - ```lang 程式碼區塊 → 等寬字（fontFamily 3 = Cascadia）+ 深色底矩形
-    - 一般段落 → 內文文字
+    Supported:
+    - # heading -> a heading text (the font size decreases with the level)
+    - - [ ] todo / - [x] done -> a list with the box characters ([ ] / [x], to
+      avoid the missing glyphs of the font)
+    - - item -> a bulleted list
+    - ```lang code block -> a monospace text (fontFamily 3 = Cascadia) plus a
+      dark rectangle
+    - a regular paragraph -> a body text
     """
     els: List[Dict[str, Any]] = []
     ox = float(origin_x)

@@ -4,97 +4,106 @@ description: Two-way read/write of the OpenClaw interactive whiteboard (Excalidr
 metadata: { "openclaw": { "emoji": "🗂️" } }
 ---
 
-# Whiteboard 協作技能
+# Whiteboard collaboration skill
 
-白板是 OpenClaw 與使用者之間的規劃介面。使用者在瀏覽器上畫、框選、下指令；
-你在檔案端讀寫同一張白板。**檔案是唯一真實來源**，前端只是視圖。
+The whiteboard is the planning interface between OpenClaw and the user. The user draws, selects and
+gives instructions in the browser; you read and write the very same whiteboard on the file side.
+**The file is the single source of truth**, the frontend is only a view.
 
-## 1. 檔案路徑
+## 1. File paths
 
-| 角色 | 路徑 |
+| Role | Path |
 |---|---|
-| 專案根目錄 | `${WHITEBOARD_HOME}/` |
-| 語意拓撲檔（**先讀這個**） | `data/board_topology.json` |
-| 白板狀態檔（**由腳本寫回**） | `data/board_state.json` |
-| 評論佇列檔 | `data/comments_queue.json` |
-| 成品輸出檔 | `data/canvas_output.html` |
-| 變更套用腳本（**唯一寫入通道**） | `scripts/apply_board.py` |
-| 元素產生器（腳本內部使用） | `elements.py` |
-| Portal 宣告（白板入口） | `<workspace>/.openclaw/portals.json`（專案內副本 `openclaw_whiteboard/portals.json`） |
+| Project root | `${WHITEBOARD_HOME}/` |
+| Semantic topology file (**read this first**) | `data/board_topology.json` |
+| Board state file (**written back by the script**) | `data/board_state.json` |
+| Comment queue file | `data/comments_queue.json` |
+| Deliverable output file | `data/canvas_output.html` |
+| Change apply script (**the only write channel**) | `scripts/apply_board.py` |
+| Element generator (used internally by the script) | `elements.py` |
+| Portal declaration (the whiteboard entry point) | `<workspace>/.openclaw/portals.json` (the in-project copy is `openclaw_whiteboard/portals.json`) |
 
-### 1.1 白板入口（Control UI → 入口 / Portals）
+### 1.1 The whiteboard entry point (Control UI -> entry / Portals)
 
-白板已註冊為 OpenClaw 的 **Portal**，使用者可在 Control UI 的「入口」頁直接開啟，
-不必手打網址。
+The whiteboard is registered as an OpenClaw **Portal**, so the user can open it directly from the
+"entry" page of the Control UI without typing a url.
 
-| 項目 | 值 |
+| Item | Value |
 |---|---|
-| Portal 工具 | `portal(action="open", port=18790, path="/board", title="OpenClaw 互動白板")` |
-| 入口網址 | 由 Gateway 的 Tailscale Serve 提供。**listen port 每次重開 Portal 都會變**，不要寫死網址：先用 `portal(action="list")` 取當下的 `publicUrl`，或用 `portal(action="open", port=18790, path="/board")` 重開（回應會帶 `publicUrl` 與 `tokenQuery`） |
-| 白板服務 | systemd 使用者單元 `openclaw-whiteboard.service`（常駐，綁定位址由 `WHITEBOARD_BIND_HOSTS` 決定，預設 127.0.0.1） |
+| Portal tool | `portal(action="open", port=18790, path="/board", title="OpenClaw 互動白板")` |
+| Entry url | Provided by the Gateway through Tailscale Serve. **The listen port changes every time the Portal is reopened**, so never hardcode a url: first take the current `publicUrl` with `portal(action="list")`, or reopen with `portal(action="open", port=18790, path="/board")` (the response carries `publicUrl` and `tokenQuery`) |
+| Whiteboard service | The systemd user unit `openclaw-whiteboard.service` (always on, the bind address is decided by `WHITEBOARD_BIND_HOSTS`, default 127.0.0.1) |
 
-**重要**：Portal 路由在 **Gateway 重啟後即失效**（Portals 是暫時性路由）。
-若使用者說「入口不見了 / 入口打不開」，用 `portal(action="open", port=18790, path="/board")` 重新開啟即可；
-白板服務本身不需要重啟。
+**Important**: the Portal route becomes invalid **right after a Gateway restart** (Portals are
+temporary routes). If the user says "the entry point is gone / the entry point does not open", just
+reopen it with `portal(action="open", port=18790, path="/board")`; the whiteboard service itself does
+not need a restart.
 
-**兩種存取路徑的認證不同**：
+**The two access paths authenticate differently**:
 
-| 路徑 | 認證 |
+| Path | Authentication |
 |---|---|
-| 入口（Portal，經 Gateway 代理） | Gateway 端以 portal bearer token 驗證；白板信任「來自 loopback 且帶 `x-forwarded-*` 的轉送標頭」 |
-| 直接 `http://<主機位址>:18790` | 仍需白板存取權杖（`?token=` 或 `Authorization: Bearer`） |
+| Entry point (Portal, through the Gateway proxy) | The Gateway validates the portal bearer token; the whiteboard trusts "a forwarded request that comes from loopback and carries `x-forwarded-*`" |
+| Direct `http://<主機位址>:18790` | Still needs the whiteboard access token (`?token=` or `Authorization: Bearer`) |
 
-遠端客戶端自帶 `x-forwarded-*` 標頭**無法**繞過直接路徑的權杖（僅 loopback 對端受信任）。
+A remote client that sends its own `x-forwarded-*` headers **cannot** bypass the token of the direct
+path (only the loopback peer is trusted).
 
-**固定入口（不經 Portal）**：白板自身固定 port **18790**，
-`listenPort` 每次重開 Portal 都會變，**不可當固定入口**。可直接使用：
+**The fixed entry point (not through the Portal)**: the whiteboard has a fixed port **18790**,
+`listenPort` changes every time the Portal is reopened, so it **must not be used as a fixed entry
+point**. The following can be used directly:
 
-| 用途 | 網址 |
+| Use | Url |
 |---|---|
-| 本機 | `http://127.0.0.1:18790/board` |
-| 區網 | `http://<區網位址>:18790/board` |
+| Localhost | `http://127.0.0.1:18790/board` |
+| LAN | `http://<區網位址>:18790/board` |
 | Tailscale | `http://<tailscale 位址>:18790/board` |
 
-直接路徑仍需白板存取權杖（`?token=` 或 `Authorization: Bearer`）。
+The direct path still needs the whiteboard access token (`?token=` or `Authorization: Bearer`).
 
-## 2. 強制規則
+## 2. Mandatory rules
 
-1. **先讀再改**：每次任務先讀 `data/board_topology.json` 與 `data/board_state.json`。
-   拓撲檔是精簡語意摘要（sections / nodes / connections），用來省 token；
-   狀態檔是完整 Excalidraw 元素，是唯一真實來源。
-2. **嚴禁清空整張白板**，除非使用者明確說「清空重畫」。
-   既有元素一律保留；只做增量新增／修改。
-3. **禁止手寫裸 Excalidraw JSON，禁止直接覆寫 `board_state.json`**。
-   所有變更一律寫成 spec JSON，再用腳本套用（見 §2.1）。
-4. **不要手動改 `containerId` / `boundElements`**；腳本會用 `elements.py` 維護綁定。
-5. **不自行開機、不自行改設定檔**：不動 systemd、不動 `openclaw.json`、
-   不建立或修改 cron／automation。
-6. **不主動下單**：本技能與交易無關；若使用者同時要求交易，仍走交易 SOP。
-7. **【必須】任務結束時寫完成標記**：無論成功或失敗，都要寫入
-   `data/task_done.json`，內容為
+1. **Read before you change**: on every task read `data/board_topology.json` and
+   `data/board_state.json` first. The topology file is a compact semantic summary (sections / nodes /
+   connections) that saves tokens; the state file holds the full Excalidraw elements and is the
+   single source of truth.
+2. **Never wipe the whole whiteboard**, unless the user explicitly says "clear it and draw again".
+   Existing elements are always preserved; only do incremental additions / modifications.
+3. **Never hand write raw Excalidraw JSON, never overwrite `board_state.json` directly**.
+   Every change is written as spec JSON and then applied by the script (see §2.1).
+4. **Do not touch `containerId` / `boundElements` by hand**; the script maintains the bindings with
+   `elements.py`.
+5. **Do not boot the machine or edit configuration files yourself**: do not touch systemd, do not
+   touch `openclaw.json`, do not create or modify cron / automation jobs.
+6. **Do not place orders on your own**: this skill has nothing to do with trading; if the user asks
+   for a trade at the same time, still follow the trading SOP.
+7. **【REQUIRED】Write the completion marker when the task ends**: whether it succeeded or failed,
+   you have to write `data/task_done.json` with the content
    ```json
    {"task_id": "<任務編號>", "status": "done", "summary": "<本次變更摘要>"}
    ```
-   （失敗時 status 填 `failed` 並附 `error`。）
-   任務編號 task_id 會出現在任務訊息的開頭，務必原樣帶回。
-   **沒有寫這個檔，白板服務就不會放行下一個排隊任務**，整個白板會卡住。
-   這是本技能最容易被漏掉、但影響最大的步驟。
+   (on failure use status `failed` and add an `error`.)
+   The task id task_id appears at the beginning of the task message, carry it back unchanged.
+   **Without this file the whiteboard service will not release the next queued task**, the whole
+   whiteboard gets stuck. This is the step of this skill that is most often forgotten and it has the
+   biggest impact.
 
-### 2.0 先讀再改（唯讀查詢）
+### 2.0 Read before you change (read-only query)
 
-不要手讀整份 `board_state.json`（元素一多就很浪費 token）。先跑唯讀查詢：
+Do not read the whole `board_state.json` by hand (it wastes a lot of tokens as soon as there are
+many elements). Run the read-only query first:
 
 ```bash
 ${WHITEBOARD_HOME}/venv/bin/python \
   ${WHITEBOARD_HOME}/scripts/apply_board.py --query-text
 ```
 
-輸出每個元素的 id／型別／座標／尺寸／文字摘要（`--query` 則輸出 JSON）。
-`update` 與 `highlight` 需要**既有元素 id**，這一步就是取得 id 的方式。
+It prints the id / type / coordinates / size / text summary of every element (`--query` prints JSON).
+`update` and `highlight` need the **id of an existing element**, this step is how you get the ids.
 
-### 2.1 寫入流程（唯一合法路徑）
+### 2.1 The write flow (the only legal path)
 
-**步驟 1**：把變更寫成 spec 檔（放 `data/` 底下即可，例：`data/pending_spec.json`）：
+**Step 1**: write the change into a spec file (anywhere under `data/`, e.g. `data/pending_spec.json`):
 
 ```json
 {
@@ -114,32 +123,34 @@ ${WHITEBOARD_HOME}/venv/bin/python \
 }
 ```
 
-支援的 op：
+The supported ops:
 
-| op | 用途 | 關鍵欄位 |
+| op | Purpose | Key fields |
 |---|---|---|
-| `section` | 分區框 | title / x / y / width / height |
-| `sticky` | 便利貼 | text / x / y / width / height / color |
-| `box` | 方塊 + 綁定文字 | text / x / y / background_color / stroke_color / font_size |
-| `arrow` | 連線（需先建立起訖元素） | from / to / x / y |
-| `todo` | 待辦清單 | items（字串或 {text,done}）/ title / x / y |
-| `code` | 程式碼區塊（等寬字、不自動換行） | code / x / y / width |
-| `update` | **就地更新既有元素** | text / x / y / width / height / background_color / stroke_color / opacity / font_size；`"group": true` 時同群組元素跟著位移 |
-| `highlight` | 替既有**文字元素**加螢光筆 | id = 文字元素 id |
-| `comment` | 建立討論 thread（不動畫布元素） | title / body / element_id / author |
-| `delete` | 刪除指定 id | id |
+| `section` | section frame | title / x / y / width / height |
+| `sticky` | sticky note | text / x / y / width / height / color |
+| `box` | box + bound text | text / x / y / background_color / stroke_color / font_size |
+| `arrow` | connector (the end elements must exist first) | from / to / x / y |
+| `todo` | todo list | items (a string or {text,done}) / title / x / y |
+| `code` | code block (monospace, no automatic wrapping) | code / x / y / width |
+| `update` | **update an existing element in place** | text / x / y / width / height / background_color / stroke_color / opacity / font_size; with `"group": true` the elements of the same group move along |
+| `highlight` | add a highlighter to an existing **text element** | id = the id of the text element |
+| `comment` | create a discussion thread (does not touch the canvas elements) | title / body / element_id / author |
+| `delete` | delete the given id | id |
 
-**`update` 只能作用於既有元素**：找不到 id 會直接中止（不會靜默建立同名元素）。
-對容器（sticky／box）改 `text` 會自動找到綁定文字並重算換行與版面。
-對文字元素改 `font_size` 會一併更新 baseline 相關尺寸。
+**`update` only works on existing elements**: if the id is not found it aborts right away (it never
+silently creates an element with the same name). Changing the `text` of a container (sticky / box)
+automatically finds the bound text and recomputes the wrapping and the layout. Changing the
+`font_size` of a text element also updates the sizes that are related to the baseline.
 
-- `revision_base` 填 `board_topology.json` 的 `revision`（此值即權威的對外 revision；
-  正常情況下與 `board_state.json` 的 `revision` 相同）。若期間別人改過，
-  腳本會中止並在錯誤訊息中印出「目前 <N>」——**請直接用那個數字重寫 spec**，
-  不要用舊值反覆重試。**這是刻意的樂觀鎖，不要略過**。
-- 以 element `id` 做 upsert：同 id 已存在就替換，不會產生重複元素。
+- Put the `revision` of `board_topology.json` into `revision_base` (this value is the authoritative
+  external revision; under normal circumstances it is the same as the `revision` of
+  `board_state.json`). If somebody else changed something in the meantime, the script aborts and
+  prints the marker "目前 <N>" (the current revision) in the error message — **just rewrite the spec with that number**, do not
+  retry with the old value over and over. **This is a deliberate optimistic lock, do not skip it**.
+- The upsert uses the element `id`: an existing id is replaced, no duplicate element is created.
 
-**步驟 2**：執行（單一指令，不要用複合命令）：
+**Step 2**: execute it (a single command, do not use a compound command):
 
 ```bash
 ${WHITEBOARD_HOME}/venv/bin/python \
@@ -147,36 +158,40 @@ ${WHITEBOARD_HOME}/venv/bin/python \
   --spec ${WHITEBOARD_HOME}/data/pending_spec.json
 ```
 
-**步驟 3**：確認輸出 JSON 的 `revision_after` 與 `elements_after`，
-再回覆變更摘要。若腳本報 revision 不符 → 採用錯誤訊息中的「目前 <N>」、
-重讀拓撲、重算座標、重寫 spec（一次即可修正，不要反覆重試同一個 base）。
+**Step 3**: check the `revision_after` and `elements_after` in the printed JSON, then reply with a
+summary of the change. If the script reports a revision mismatch -> take the "目前 <N>" marker from the
+error message, reread the topology, recompute the coordinates and rewrite the spec (one round is
+enough, do not retry the same base over and over).
 
-**步驟 4**：寫入完成標記 `data/task_done.json`（見強制規則 7），task_id 必須
-與任務訊息開頭的一致。這一步漏掉會讓白板卡住，務必執行。
+**Step 4**: write the completion marker `data/task_done.json` (see mandatory rule 7), the task_id
+must be the same as the one at the beginning of the task message. If this step is missing the
+whiteboard gets stuck, it must be executed.
 
-腳本會自動：套用變更 → revision +1 → 重建拓撲 → 建立快照。
-**你不需要自己改 revision，也不需要自己寫 board_state.json。**
+The script does this automatically: apply the change -> revision +1 -> rebuild the topology -> create
+a snapshot. **You do not have to change the revision yourself, and you do not have to write
+board_state.json yourself.**
 
-### 2.2 原生檔匯入／匯出（互通）
+### 2.2 Native file import / export (interoperability)
 
-白板可與 Excalidraw 原生檔（`.excalidraw`）雙向互通：
+The whiteboard can exchange data with the Excalidraw native file (`.excalidraw`) in both directions:
 
-| 方向 | 做法 |
+| Direction | How |
 |---|---|
-| 匯出 | 瀏覽器「匯出」分頁 →「EXCALIDRAW 原生檔」→「匯出 .excalidraw」 |
-| 匯入 | 同分頁的「匯入 .excalidraw 檔案」；或「工具」分頁的匯入入口 |
+| Export | the browser "匯出 / Export" tab -> "EXCALIDRAW 原生檔 / native file" -> "匯出 .excalidraw" |
+| Import | the "匯入 .excalidraw 檔案 / Import .excalidraw file" entry of the same tab; or the import entry of the "工具 / Tools" tab |
 
-匯入語意（**只新增不覆蓋**）：
+Import semantics (**add only, never overwrite**):
 
-- 匯入元素的 id 會重新編號 → 不可能覆蓋既有元素
-- 匯入圖片的 fileId 也會重新編號 → 不可能蓋掉既有圖片
-- 匯入內容平移到既有內容右側（間隔 80）→ 不會疊在一起
-- 損壞或超量的檔案會被拒絕（400／413），畫布不受影響
+- The ids of the imported elements are renumbered -> an existing element can never be overwritten
+- The fileIds of the imported images are renumbered too -> existing images can never be overwritten
+- The imported content is shifted to the right of the existing content (a gap of 80) -> it does not
+  overlap
+- A damaged or oversized file is rejected (400 / 413), the canvas is not affected
 
-圖片檔案存在伺服器端檔案庫（`data/files.json`），重載頁面後仍在；
-匯出時會一併帶出（`files` 頂層欄位）。
+The image files live in the server side file store (`data/files.json`), they are still there after a
+page reload; they are exported along with everything else (the `files` top-level field).
 
-若需要程式化處理，用端點：
+If you need to do this programmatically, use the endpoints:
 
 ```bash
 # 匯出（原生檔）
@@ -190,53 +205,60 @@ curl -X POST -H "Authorization: Bearer $WHITEBOARD_TOKEN" \
   http://127.0.0.1:18790/api/board/import/excalidraw
 ```
 
-## 3. 排版演算法
+## 3. The layout algorithms
 
-### 便利貼自動歸類（Clustering）
-- 依語意相近度分組。
-- 每組建立分區框：寬度 `>= 520`、高度 `>= 360`（**必須**大於此門檻，
-  否則伺服端拓撲重建會把分區誤判成便利貼節點）。
-- 分區框用 `section` op，標題由 `title` 指定。
-- 組內便利貼以 2 欄網格排入框內，間距 `24px`（便利貼寬 180、高 120）。
+### Sticky note auto clustering
+- Group by semantic similarity.
+- Every group gets a section frame: width `>= 520`, height `>= 360` (**must** be larger than this
+  threshold, otherwise the server side topology rebuild mistakes the section for a sticky note
+  node).
+- The section frame uses the `section` op, the title is given by `title`.
+- The sticky notes of the group are laid out inside the frame in a 2 column grid with a spacing of
+  `24px` (the sticky note is 180 wide and 120 high).
 
-### 時間軸看板（Timeline / Swimlane）
-- X 軸頂部橫向排列階段或週次標題，每欄寬度 `260px`。
-- Y 軸左側排列負責人或模組泳道，每列高度 `160px`。
-- 任務卡片精準放入對應交叉格；卡片用 `sticky` op，階段標題用 `box` op。
+### Timeline board (Timeline / Swimlane)
+- The X axis holds the phase or week titles horizontally at the top, every column is `260px` wide.
+- The Y axis holds the owner or module swimlanes on the left, every row is `160px` high.
+- The task cards land exactly in the matching crossing cell; the cards use the `sticky` op, the
+  phase titles use the `box` op.
 
-## 4. 任務流程
+## 4. The task flows
 
-### Ask 任務（使用者框選或全白板下指令）
-1. 讀 `data/board_topology.json` 與 `data/board_state.json`。
-2. 依指令規劃新元素（座標要避開既有元素）。
-3. 寫 spec → 執行 `apply_board.py`。
-4. 回覆摘要：新增／修改了哪些元素、放在哪個分區。
-5. 寫入完成標記 `data/task_done.json`（見強制規則 7）。
+### Ask task (the user selected something or gives an instruction for the whole board)
+1. Read `data/board_topology.json` and `data/board_state.json`.
+2. Plan the new elements according to the instruction (the coordinates must avoid the existing
+   elements).
+3. Write the spec -> execute `apply_board.py`.
+4. Reply with a summary: which elements were added / modified, in which section they are.
+5. Write the completion marker `data/task_done.json` (see mandatory rule 7).
 
-### 批次評論任務
-1. 讀 `data/comments_queue.json`，找出所有 `status == "pending"` 的項目。
-2. 依 `target_ids` 找到對應元素（元素 id 與拓撲檔一致）。
-3. 把每則評論的修改整合成**單一** spec，一次套用（避免多次 revision 跳動）。
-4. 套用成功後，把該筆評論 `status` 改為 `done`（可再用同樣的原子寫入方式更新
-   `comments_queue.json`）。
+### Batched comment task
+1. Read `data/comments_queue.json` and find every item with `status == "pending"`.
+2. Use `target_ids` to find the matching elements (the element ids are the same as in the topology
+   file).
+3. Merge the modifications of every comment into a **single** spec and apply it once (this avoids
+   many revision jumps).
+4. After the apply succeeded, set the `status` of that comment to `done` (the same atomic write can
+   be used to update `comments_queue.json`).
 
-### 轉成品任務
-1. 讀 `data/board_topology.json`，依分區、便利貼內容、箭頭流程順序規劃章節。
-2. 產出一份**單頁 HTML**：美觀、具備互動篩選功能、繁體中文。
-3. 寫入 `data/canvas_output.html`（此檔不需經 apply_board.py）。
-4. 回覆時附上預覽網址 `http://<主機位址>:18790/canvas`。
-5. 寫入完成標記 `data/task_done.json`（見強制規則 7）。
+### Turn into a deliverable task
+1. Read `data/board_topology.json` and plan the chapters from the sections, the sticky note content
+   and the arrow flow order.
+2. Produce a **single page HTML**: beautiful, with interactive filtering, in Traditional Chinese.
+3. Write it to `data/canvas_output.html` (this file does not go through apply_board.py).
+4. Reply with the preview url `http://<主機位址>:18790/canvas`.
+5. Write the completion marker `data/task_done.json` (see mandatory rule 7).
 
-成品頁 HTML 規範（若含表格）：
-- 用語意化 `<table>` + `<thead>` + `<th>`，勿用 `<div>` 拼表格。
-- 外層 wrapper 加 `tabindex="0"` 與 `role="region"` 並給可及名稱。
-- 用 `@container (width < 600px)` 於窄容器轉為堆疊卡片，
-  以 `::before` 注入欄位標籤（`content: var(--label-n)`）。
-- 標題用 `text-wrap: balance`，內文用 `text-wrap: pretty`。
+The HTML rules of the deliverable page (if it contains a table):
+- Use a semantic `<table>` + `<thead>` + `<th>`, never build a table out of `<div>`.
+- Give the outer wrapper a `tabindex="0"` and a `role="region"` plus an accessible name.
+- Use `@container (width < 600px)` to turn a narrow container into stacked cards, and inject the
+  field labels with `::before` (`content: var(--label-n)`).
+- Use `text-wrap: balance` for the headings and `text-wrap: pretty` for the body text.
 
-## 5. 回覆格式
+## 5. The reply format
 
-簡潔回覆即可，格式：
+A concise reply is enough, in this format:
 
 ```
 白板已更新（revision: 123）
@@ -245,11 +267,14 @@ curl -X POST -H "Authorization: Bearer $WHITEBOARD_TOKEN" \
 預覽：http://<主機位址>:18790/board
 ```
 
-## 6. 踩坑提醒
+## 6. Pitfalls to remember
 
-- `revision_base` 填錯 → 腳本中止。這是保護，不要繞過。
-- 同樣的 element `id` 會覆蓋既有元素（upsert 語意），不要隨意沿用別的元素 id。
-- `arrow` 的 `from`/`to` 必須是**同一個 spec 內**已建立元素的 id。
-- 座標單位是像素；白板原點在左上角，x 向右、y 向下。
-- code mode 裡 `tools` 物件不存在，shell 要用 `await catalog.search("exec shell command run")`
-  取得的 handle；複合命令（`;` `&&`）會被自動審核攔下，請寫腳本檔再跑單一指令。
+- A wrong `revision_base` -> the script aborts. This is a protection, do not bypass it.
+- The same element `id` overwrites the existing element (upsert semantics), so never reuse the id of
+  another element carelessly.
+- The `from` / `to` of an `arrow` must be the id of an element that was **created in the same spec**.
+- The unit of the coordinates is the pixel; the origin of the whiteboard is the top left corner, x
+  goes to the right, y goes down.
+- In code mode there is no `tools` object, the shell has to use the handle you get from
+  `await catalog.search("exec shell command run")`; compound commands (`;` `&&`) are blocked by the
+  automatic review, so write a script file and run a single command.

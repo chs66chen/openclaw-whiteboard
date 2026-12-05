@@ -1,14 +1,14 @@
-"""現行 Control UI 入口網址（GET /api/board/portal-url）測試。
+"""Tests of the current Control UI entry point url (GET /api/board/portal-url).
 
-為什麼需要這個端點：
-- Portal 是 Gateway 的記憶體狀態，Gateway 重啟後 hostname/port/token 全部改變。
-- Gateway 端不落地保存（實測 ~/.openclaw 下無任何持久化 openclaw_portal token）。
-- 因此由自癒回合把當下網址寫到 data/portal_url.json，端點讀出來供前端顯示與複製。
+Why this endpoint is needed:
+- The Portal is the in-memory state of the Gateway, after a Gateway restart the hostname/port/token all change.
+- The Gateway does not persist anything (the measurement shows no persistent openclaw_portal token under ~/.openclaw).
+- Therefore the self healing round writes the current url to data/portal_url.json and the endpoint reads it out for the frontend to display and copy.
 
-驗收重點：
-1. 檔案不存在／內容不合法 → available=false（前端顯示「尚未取得」）。
-2. 檔案含 url → available=true 且原樣回傳 url 與 updatedAt。
-3. 端點需要認證（未帶 token → 401）。
+Acceptance points:
+1. The file does not exist / the content is invalid -> available=false (the frontend displays "not obtained yet").
+2. The file contains a url -> available=true and the url and updatedAt are returned unchanged.
+3. The endpoint needs authentication (without a token -> 401).
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def _client(monkeypatch, tmp_path):
 
 
 def test_portal_url_missing_file(monkeypatch, tmp_path):
-    """沒有落地檔 → available=false（不是 500）。"""
+    """No file on disk -> available=false (not a 500)."""
     client = _client(monkeypatch, tmp_path)
     r = client.get("/api/board/portal-url", headers=AUTH)
     assert r.status_code == 200
@@ -58,7 +58,7 @@ def test_portal_url_missing_file(monkeypatch, tmp_path):
 
 
 def test_portal_url_returns_current_url(monkeypatch, tmp_path):
-    """落地檔含 url → 原樣回傳。"""
+    """The file on disk contains a url -> it is returned unchanged."""
     client = _client(monkeypatch, tmp_path)
     payload = {
         "url": "https://host.ts.net:33355/board?openclaw_portal=abc123",
@@ -74,14 +74,14 @@ def test_portal_url_returns_current_url(monkeypatch, tmp_path):
 
 
 def test_portal_url_requires_auth(monkeypatch, tmp_path):
-    """未帶 token → 401。"""
+    """Without a token -> 401."""
     client = _client(monkeypatch, tmp_path)
     r = client.get("/api/board/portal-url")
     assert r.status_code == 401
 
 
 def test_portal_url_malformed(monkeypatch, tmp_path):
-    """落地檔內容不是 dict 或缺 url → available=false。"""
+    """The content of the file is not a dict or has no url -> available=false."""
     client = _client(monkeypatch, tmp_path)
     (tmp_path / "portal_url.json").write_text("[]", encoding="utf-8")
     r = client.get("/api/board/portal-url", headers=AUTH)
@@ -95,7 +95,7 @@ def test_portal_url_malformed(monkeypatch, tmp_path):
 
 
 def test_frontend_has_portal_url_ui():
-    """前端必須有可發現的 UI：不能只有 API。"""
+    """The frontend must have a discoverable UI: an API alone is not enough."""
     html = (PROJECT / "frontend" / "board.html").read_text(encoding="utf-8")
     assert "/api/board/portal-url" in html
     assert "Control UI 入口（現行）" in html

@@ -1,21 +1,21 @@
-"""同一元素字元級合併的端到端測試（多人協作同時編輯同一段文字）。
+"""End to end tests of the character level merge of one element (two users editing the same text at once).
 
-情境
+Scenario
 ----
-兩位使用者同時編輯**同一個**文字元素：
+Two users edit **the same** text element at the same time:
 
-- A 在中間插入字：hello world → hello brave world
-- B 在結尾補字：hello world → hello world!
+- A inserts a character in the middle: hello world -> hello brave world
+- B appends a character at the end: hello world -> hello world!
 
-元素級 LWW 會讓其中一方的修改整段消失；字元級三方合併（textcrdt）
-以共同祖先「hello world」為基準，兩邊的修改都保留。
+The element level LWW makes the edit of one side vanish completely; the character level three way
+merge (textcrdt) uses the common ancestor "hello world" as the base and keeps both edits.
 
-流程
+Flow
 ----
-1. 伺服器建立文字元素（version 1）→ 寫入文字歷史
-2. A、B 各自在 version 1 的基礎上改出 version 2
-3. A 先送出（baseRevision 過期 → 走合併路徑）
-4. B 再送出（baseRevision 更過期 → 走合併路徑）→ 應保留 A 與 B 兩邊的修改
+1. The server creates the text element (version 1) -> the text history is written
+2. A and B each produce version 2 on the basis of version 1
+3. A sends first (baseRevision is stale -> it takes the merge path)
+4. B sends afterwards (baseRevision is even staler -> it takes the merge path) -> the edits of A and B must both be preserved
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def _text_of(elements, eid="t1"):
 
 
 def _elements(client):
-    """同步回應不含 elements，需另外讀 state。"""
+    """The sync response has no elements, the state has to be read separately."""
     resp = client.get("/api/board/state", headers=AUTH)
     assert resp.status_code == 200, resp.text
     return resp.json()["elements"]
@@ -127,7 +127,7 @@ def test_text_history_is_recorded_on_write(monkeypatch, tmp_path):
 
 def test_concurrent_edits_to_same_text_are_merged(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path) as client:
-        # 步驟 1：建立基礎元素（version 1）
+        # step 1: create the base element (version 1)
         base = client.post(
             "/api/board/sync",
             json={"baseRevision": 0, "elements": [_text_el("hello world")]},
@@ -136,11 +136,11 @@ def test_concurrent_edits_to_same_text_are_merged(monkeypatch, tmp_path):
         assert base.status_code == 200, base.text
         rev1 = base.json()["revision"]
 
-        # 步驟 2：兩位使用者各自從 rev1 的內容改出 version 2
+        # step 2: the two users each produce version 2 from the content of rev1
         a_el = _text_el("hello brave world", version=2, updated=2000.0)
         b_el = _text_el("hello world!", version=2, updated=2100.0)
 
-        # 步驟 3：A 送出（baseRevision 仍填 rev1 → 走合併路徑）
+        # step 3: A sends (baseRevision is still rev1 -> it takes the merge path)
         a_resp = client.post(
             "/api/board/sync",
             json={"baseRevision": rev1, "elements": [a_el]},
@@ -150,7 +150,7 @@ def test_concurrent_edits_to_same_text_are_merged(monkeypatch, tmp_path):
         a_body = a_resp.json()
         assert _text_of(_elements(client)) == "hello brave world"
 
-        # 步驟 4：B 送出（baseRevision 仍是過期的 rev1）
+        # step 4: B sends (baseRevision is still the stale rev1)
         b_resp = client.post(
             "/api/board/sync",
             json={"baseRevision": rev1, "elements": [b_el]},
@@ -159,14 +159,14 @@ def test_concurrent_edits_to_same_text_are_merged(monkeypatch, tmp_path):
         assert b_resp.status_code == 200, b_resp.text
         b_body = b_resp.json()
 
-        # 關鍵斷言：A 與 B 對同一段文字的修改都必須保留
+        # the key assertion: the edits of A and B on the same text must both be preserved
         assert _text_of(_elements(client)) == "hello brave world!"
-        # 第二次合併確實走的是字元級路徑
+        # the second merge really took the character level path
         assert "t1" in (b_body.get("merge_stats") or {}).get("text_merged", [])
 
 
 def test_merge_without_common_ancestor_falls_back_to_element_lww(monkeypatch, tmp_path):
-    """找不到共同祖先（無文字歷史）時退回元素級 LWW，不得拋錯。"""
+    """When no common ancestor is found (no text history) it falls back to the element level LWW and must not raise."""
     with _client(monkeypatch, tmp_path) as client:
         base = client.post(
             "/api/board/sync",
@@ -175,7 +175,7 @@ def test_merge_without_common_ancestor_falls_back_to_element_lww(monkeypatch, tm
         )
         rev1 = base.json()["revision"]
 
-        # 人為清掉文字歷史 → 沒有共同祖先可用
+        # wipe the text history on purpose -> there is no common ancestor available
         history_file = tmp_path / "text_history.json"
         if history_file.exists():
             history_file.unlink()
@@ -187,14 +187,14 @@ def test_merge_without_common_ancestor_falls_back_to_element_lww(monkeypatch, tm
             headers=AUTH,
         )
         assert resp.status_code == 200, resp.text
-        # LWW：版本相同（2 vs 2）時以 updated 較新者為準
+        # LWW: when the versions are equal (2 vs 2) the newer updated wins
         assert _text_of(_elements(client)) == "hello world!"
-        # 沒有共同祖先 → 不得宣稱走過字元級合併
+        # without a common ancestor it must not claim that a character level merge happened
         assert not (resp.json().get("merge_stats") or {}).get("text_merged")
 
 
 def test_text_merge_does_not_touch_other_elements(monkeypatch, tmp_path):
-    """字元級合併只能影響被雙方同時改動的那個元素。"""
+    """A character level merge may only affect the element that both sides changed."""
     with _client(monkeypatch, tmp_path) as client:
         other = _text_el("untouched", version=1, updated=1000.0, eid="t2")
         base = client.post(

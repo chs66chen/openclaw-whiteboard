@@ -1,10 +1,13 @@
-"""畫布討論串資料模型（Module 4）。
+"""The data model of the canvas discussion threads (Module 4).
 
-與 board_state.json 分開存放：
-- board_state.json 是「畫布元素」的唯一真實來源；
-- 討論串是「協作中繼資料」，有自己的版本與鎖，不應與畫布元素互相覆蓋。
+They are stored apart from board_state.json:
+- board_state.json is the single source of truth of the "canvas elements";
+- the discussion threads are the "collaboration metadata", they have their own
+  version and their own lock, and they must not overwrite the elements of the
+  canvas.
 
-跨行程安全：一律在 fcntl 跨行程鎖內完成「讀取 → 變更 → 寫入」。
+Cross-process safety: the "read -> modify -> write" is always performed
+inside the fcntl cross-process lock.
 """
 from __future__ import annotations
 
@@ -48,7 +51,7 @@ def _new_id(prefix: str) -> str:
 
 
 def parse_mentions(text: str) -> List[str]:
-    """從文字抽出 @提及（去重、保持順序）。"""
+    """Extract the @mentions from a text (deduplicated, the order is kept)."""
     seen: List[str] = []
     for m in MENTION_RE.finditer(text or ""):
         name = m.group(1)
@@ -58,7 +61,8 @@ def parse_mentions(text: str) -> List[str]:
 
 
 def _normalize_thread(thread: Dict[str, Any]) -> Dict[str, Any]:
-    """清理並補齊討論串欄位（避免外部塞入任意欄位）。"""
+    """Clean up and complete the fields of a thread (so that the outside
+    cannot push arbitrary fields in)."""
     out: Dict[str, Any] = {
         "id": str(thread.get("id") or _new_id("d")),
         "element_id": (str(thread["element_id"]) if thread.get("element_id") else None),
@@ -119,7 +123,8 @@ def _normalize_thread(thread: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _decorate(thread: Dict[str, Any]) -> Dict[str, Any]:
-    """加上給前端的衍生欄位（例如倒數剩餘秒數）。"""
+    """Add the derived fields for the frontend (for example the remaining
+    seconds of the countdown)."""
     item = dict(thread)
     timer = item.get("timer")
     if timer:
@@ -186,7 +191,8 @@ def create_thread(
 
 
 def _mutate(thread_id: str, fn) -> Optional[Dict[str, Any]]:
-    """在鎖內套用變更函式；找不到討論串回 None。"""
+    """Apply the modification function inside the lock; returns None when the
+    thread was not found."""
     with boardio.file_lock(DISCUSSIONS_FILE):
         data = _read_raw()
         threads = [t for t in data["threads"] if isinstance(t, dict)]
@@ -204,7 +210,9 @@ def _mutate(thread_id: str, fn) -> Optional[Dict[str, Any]]:
     return _decorate(_normalize_thread(updated))
 
 
-def add_reply(thread_id: str, body: str, author: str = "使用者") -> Optional[Dict[str, Any]]:
+def add_reply(
+    thread_id: str, body: str, author: str = "使用者"
+) -> Optional[Dict[str, Any]]:
     reply = {
         "id": _new_id("r"),
         "author": (author or "使用者")[:64],
@@ -232,7 +240,9 @@ def set_status(thread_id: str, status: str) -> Optional[Dict[str, Any]]:
 
 def toggle_reaction(thread_id: str, emoji: str) -> Optional[Dict[str, Any]]:
     if emoji not in ALLOWED_REACTIONS:
-        raise ValueError(f"不支援的表情：{emoji}")
+        err = ValueError(f"不支援的表情：{emoji}")
+        err.en = f"The emoji is not supported: {emoji}"
+        raise err
 
     def _apply(t: Dict[str, Any]) -> None:
         reactions = t.setdefault("reactions", {})

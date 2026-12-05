@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""白板檔案讀寫共用工具：原子寫入 + 拓撲重建（規則與 server.rebuild_topology 一致）。"""
+"""Shared whiteboard file helpers: atomic writes + topology rebuild.
+
+The rebuild rules are kept identical to ``server.rebuild_topology``.
+"""
 from __future__ import annotations
 
 import json
@@ -30,7 +33,10 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 
 def write_json_atomic(path: Path, data: Any) -> None:
-    """暫存檔 + os.replace() 原子寫入，避免伺服端讀到半檔。"""
+    """Atomic write via a temp file + os.replace().
+
+    The server never reads a half-written file.
+    """
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
@@ -41,7 +47,11 @@ def write_json_atomic(path: Path, data: Any) -> None:
 
 
 def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str, Any]:
-    """重建語意拓撲檔；元素欄位規則與 server.rebuild_topology 保持一致。"""
+    """Rebuild the semantic topology file.
+
+    The element field rules are kept identical to
+    ``server.rebuild_topology``.
+    """
     from elements import STICKY_COLORS, container_text_map
 
     elements = [el for el in state.get("elements", []) if not el.get("isDeleted")]

@@ -1,11 +1,11 @@
-"""待辦清單 / 程式碼區塊元素測試（A 項）。
+"""Tests of the todo list / code block elements (item A).
 
-背景
+Background
 ----
-Excalidraw 0.17.6 沒有原生 markdown／待辦／程式碼元素（bundle 實測 markdown
-關鍵字 0 次），因此以矩形 + 線 + 文字組合自製，造型取自 Excalidraw Libraries：
-- 待辦勾選框：marwinburesch/html-input-elements（綠底矩形 + 白色勾號雙線）
-- 程式碼外框：cengizhanparlak/code-essentials（外框 + 左側黑色行號欄）
+Excalidraw 0.17.6 has no native markdown / todo / code elements (the bundle measurement finds the
+markdown keyword 0 times), so they are hand made from a rectangle + lines + text, the shapes come from the Excalidraw Libraries:
+- the todo checkbox: marwinburesch/html-input-elements (green rectangle + white double check mark)
+- the code frame: cengizhanparlak/code-essentials (outer frame + the black line number gutter on the left)
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def _by_id(elements):
     return {e["id"]: e for e in elements}
 
 
-# ── 待辦清單結構 ────────────────────────────────────────────────
+# --- the todo list structure ---
 def test_todo_list_structure():
     els = blocks.make_todo_list(
         "td1", [{"text": "買牛奶", "done": True}, {"text": "寫報告", "done": False}],
@@ -77,7 +77,7 @@ def test_todo_checked_row_has_check_mark_lines():
     assert "td2_cb0_k1" in idx and "td2_cb0_k2" in idx
     assert idx["td2_cb0_k1"]["type"] == "line"
     assert idx["td2_cb0_k1"]["strokeColor"] == blocks.TODO_CHECK_MARK_STROKE
-    # 未勾選的列沒有勾號線
+    # an unchecked row has no check mark lines
     assert "td2_cb1_k1" not in idx
     assert "td2_cb1_k2" not in idx
 
@@ -87,9 +87,9 @@ def test_todo_checkbox_colors_follow_library():
         "td3", [{"text": "a", "done": True}, {"text": "b", "done": False}]
     )
     idx = _by_id(els)
-    # 已勾：綠底（library: html-input-elements / chekbox）
+    # checked: green background (library: html-input-elements / chekbox)
     assert idx["td3_cb0"]["backgroundColor"] == blocks.TODO_CHECKED_BG
-    # 未勾：白底灰框
+    # unchecked: white background with a grey frame
     assert idx["td3_cb1"]["backgroundColor"] == blocks.TODO_UNCHECKED_BG
     assert idx["td3_cb1"]["strokeColor"] == blocks.TODO_UNCHECKED_STROKE
 
@@ -108,14 +108,14 @@ def test_todo_drops_empty_items():
     assert idx["td5_tx0"]["text"] == "有效"
 
 
-# ── 程式碼區塊結構 ──────────────────────────────────────────────
+# --- the code block structure ---
 def test_code_block_structure():
     els = blocks.make_code_block("cd1", "a = 1\nb = 2", x=5, y=7)
     idx = _by_id(els)
     assert idx["cd1"]["type"] == "rectangle"
     assert idx["cd1"]["customData"]["kind"] == "code"
     assert idx["cd1"]["customData"]["line_count"] == 2
-    # 左側黑色行號欄（library: code-essentials / long code block）
+    # the black line number gutter on the left (library: code-essentials / long code block)
     assert idx["cd1_g"]["backgroundColor"] == blocks.CODE_GUTTER_BG
     assert idx["cd1_gn"]["text"] == "1\n2"
 
@@ -125,7 +125,7 @@ def test_code_block_uses_monospace_font():
     idx = _by_id(els)
     body = idx["cd2_t"]
     assert body["fontFamily"] == 3          # Cascadia
-    assert body["lineHeight"] == 1.2        # bundle 實測比例
+    assert body["lineHeight"] == 1.2        # the ratio measured on the bundle
     assert body["text"] == "print(1)"
 
 
@@ -133,7 +133,7 @@ def test_code_block_does_not_wrap_code():
     long_line = "x" * 200
     els = blocks.make_code_block("cd3", long_line)
     idx = _by_id(els)
-    # 不換行 → 仍是一行，且容器寬度足以容納
+    # no wrapping -> it stays one line and the container is wide enough
     assert idx["cd3_t"]["text"].count(chr(10)) == 0
     assert idx["cd3"]["width"] >= 200
 

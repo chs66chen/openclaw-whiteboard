@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<!-- 部署者可自訂固定入口，例如：區網:192.168.1.10,Tailscale:100.64.0.1 -->
+<!-- Deployers can customize the fixed entry points with free-form labels, e.g.: LAN:192.168.1.10,Tailscale:100.64.0.1 -->
 <meta name="whiteboard-entries" content="" />
-<title>OpenClaw 互動白板</title>
+<title data-i18n="page.title">OpenClaw 互動白板</title>
 <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
 <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
 <script src="https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
@@ -31,13 +31,13 @@ body {
 }
 #root { height: 100%; }
 
-/* 三列 grid：頂列（我的 topbar）／中列（Excalidraw 原生 UI + 畫布）／底列（指令列）。
+/* Three-row grid: top row (my topbar) / middle row (Excalidraw native UI + canvas) / bottom row (command bar).
 
-   舊版把 .canvas-host 設成 position:absolute; inset:0，再用 position:fixed 的
-   topbar 與 composer 疊在畫布上 —— Excalidraw 的工具列（左上）、畫布選單（右上）
-   與縮放列（左下）全部被這兩條固定列蓋住，使用者只看到一片空白畫布。
-   改成 grid 後，Excalidraw 的容器拿到「扣除上下列後」的確定高度，
-   原生 UI 完整可見且可互動。 */
+   The old version set .canvas-host to position:absolute; inset:0, then overlaid a position:fixed
+   topbar and composer on top of the canvas — Excalidraw's toolbar (top left), canvas menu (top right)
+   and zoom bar (bottom left) were all covered by those two fixed rows, so the user only saw
+   a blank canvas. After switching to grid, the Excalidraw container gets a definite height
+   "minus the top and bottom rows", and the native UI is fully visible and interactive. */
 .app {
   position: relative;
   display: grid;
@@ -46,7 +46,7 @@ body {
 }
 .canvas-host { position: relative; inset: auto; min-block-size: 0; }
 
-/* 固定列：單列、低於 12% viewport */
+/* Fixed rows: a single row, less than 12% of the viewport */
 .topbar {
   position: relative;
   z-index: 20;
@@ -93,7 +93,7 @@ body {
 .btn.danger { color: var(--danger); }
 .spacer { flex: 1 1 auto; }
 
-/* 更多選單：popover（Rule 3） */
+/* More menu: popover (Rule 3) */
 [popover] {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -113,7 +113,7 @@ body {
 }
 #more-menu li button:hover { background: #f1f3f5; }
 
-/* 底部指令列：頁面區域（非 overlay），永遠可互動 */
+/* Bottom command bar: a page area (not an overlay), always interactive */
 .composer {
   position: relative;
   z-index: 20;
@@ -151,7 +151,7 @@ body {
   background: #f1f3f5; font-size: .78rem; color: var(--muted);
 }
 
-/* 衝突提示 */
+/* Conflict notice */
 .banner {
   position: fixed; z-index: 25;
   inset-block-start: calc(var(--bar-h) + .5rem); inset-inline: 50%;
@@ -168,7 +168,7 @@ body {
   font-size: .82rem; color: var(--text);
 }
 
-/* 確認對話框：原生 dialog */
+/* Confirmation dialog: native dialog */
 dialog {
   border: 1px solid var(--line); border-radius: 12px;
   padding: 1.2rem; max-inline-size: 24rem;
@@ -180,7 +180,7 @@ dialog h2 { margin: 0 0 .6rem; font-size: 1rem; text-wrap: balance; }
 dialog p { margin: 0 0 1rem; font-size: .85rem; color: var(--muted); text-wrap: pretty; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 
-/* 觸控目標 */
+/* Touch targets */
 @media (pointer: coarse) {
   :root { --target-size: 44px; }
   .btn { min-block-size: 44px; min-inline-size: 44px; }
@@ -190,12 +190,12 @@ dialog p { margin: 0 0 1rem; font-size: .85rem; color: var(--muted); text-wrap: 
   :root { --target-size: 24px; }
 }
 
-/* 讓焦點元素不被底部列遮蔽 */
+/* Keep the focused element from being covered by the bottom row */
 html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px)); }
 
 /* ─────────────────────────────────────────────────────────────
-   右側功能面板（Module 1／4／5／6）
-   以 grid 欄位實作，面板開啟時畫布自動縮小，不覆蓋畫布。
+   Right-side feature panels (Module 1/4/5/6)
+   Implemented as a grid column; when a panel is open the canvas automatically shrinks instead of being covered.
    ───────────────────────────────────────────────────────────── */
 .app { grid-template-columns: minmax(0, 1fr) 0; }
 .app.dock-open { grid-template-columns: minmax(0, 1fr) 22rem; }
@@ -241,7 +241,7 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 .dock-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dock-textarea { min-block-size: 64px; resize: vertical; }
 
-/* 範本卡片 */
+/* Template cards */
 .tpl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; }
 .tpl-card {
   display: flex; flex-direction: column; gap: .15rem;
@@ -255,7 +255,7 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 .tpl-name { font-size: .8rem; font-weight: 700; color: var(--text); }
 .tpl-desc { font-size: .7rem; color: var(--muted); }
 
-/* 版本時間軸 */
+/* Version timeline */
 .snap-item {
   display: flex; align-items: center; gap: .4rem;
   padding: .4rem .1rem; border-block-end: 1px solid #f1f3f5;
@@ -265,7 +265,7 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 .snap-name { font-family: ui-monospace, SFMono-Regular, monospace; }
 .snap-sub { color: var(--muted); font-size: .7rem; }
 
-/* 討論串 */
+/* Discussion threads */
 .thread {
   padding: .5rem; margin-block-end: .45rem;
   border: 1px solid var(--line); border-radius: 8px; background: #fff;
@@ -298,7 +298,7 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 .thread-replies { margin: .3rem 0 0; padding-inline-start: .7rem; border-inline-start: 2px solid #e9ecef; }
 .thread-reply { font-size: .74rem; margin-block-end: .2rem; }
 
-/* 畫布覆蓋層：評論釘選 + 協作游標 */
+/* Canvas overlay: comment pins + collaborator cursors */
 .overlay-layer {
   position: absolute; inset: 0; pointer-events: none; z-index: 10; overflow: hidden;
 }
@@ -319,13 +319,13 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
   position: absolute; inset-block-start: 16px; inset-inline-start: 12px;
   padding: .05rem .35rem; border-radius: 4px;
   font-size: .68rem; color: #fff; white-space: nowrap;
-  /* pointer-events 會被繼承：覆蓋層是 none，因此這裡必須顯式開啟，
-     否則「點擊使用者名稱跟隨其視角」永遠收不到事件。 */
+  /* pointer-events is inherited: the overlay is none, so it must be explicitly enabled here,
+     otherwise "click a user name to follow their viewport" would never receive events. */
   pointer-events: auto; cursor: pointer;
 }
 .peer-name:hover { outline: 2px solid #fff; }
 
-/* 小地圖（Excalidraw 0.17 內建無此功能，自製） */
+/* Minimap (Excalidraw 0.17 has no such feature; custom-built) */
 .minimap {
   position: absolute; inset-block-end: .75rem; inset-inline-end: .75rem;
   inline-size: 190px; block-size: 130px;
@@ -344,11 +344,11 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 <div id="root"></div>
 
 <dialog id="confirm-dialog" aria-labelledby="confirm-title">
-  <h2 id="confirm-title">確認操作</h2>
-  <p id="confirm-text">確定要執行嗎？</p>
+  <h2 id="confirm-title" data-i18n="dialog.title">確認操作</h2>
+  <p id="confirm-text" data-i18n="dialog.text">確定要執行嗎？</p>
   <div class="dialog-actions">
-    <button type="button" class="btn" id="confirm-cancel" autofocus>取消</button>
-    <button type="button" class="btn danger" id="confirm-ok">確認</button>
+    <button type="button" class="btn" id="confirm-cancel" data-i18n="dialog.cancel" autofocus>取消</button>
+    <button type="button" class="btn danger" id="confirm-ok" data-i18n="dialog.ok">確認</button>
   </div>
 </dialog>
 
@@ -359,14 +359,620 @@ var useEffect = React.useEffect;
 var useRef = React.useRef;
 var useCallback = React.useCallback;
 
-// 固定入口：port 固定 18790，主機名稱依部署環境不同而不同。
-// 部署者可用 <meta name="whiteboard-entries" content="區網:192.168.1.10,Tailscale:100.64.0.1">
-// 覆寫預設值；未設定時只顯示本機入口。
-// 注意：Control UI 的「入口」頁使用 Portal 的隨機 listen port（每次重開都會變），
-// 因此固定入口一律走白板自身的固定 port。
+// ── Bilingual UI layer (zh-TW default, English switch) ────────────────────
+// The whiteboard UI defaults to Traditional Chinese; a top-bar toggle switches
+// the whole UI to English and the choice is persisted per browser in
+// localStorage under "wb.lang" (missing / invalid / private mode → "zh-TW").
+// The wire format stays zh-primary: every error field has an "_en" twin
+// ({"error": "<zh>", "error_en": "<en>"} / {"detail": ..., "detail_en": ...}),
+// so pickMsg() can pick the language-appropriate message without changing the
+// API contract. Both dictionary sections MUST keep an identical key set.
+var I18N = {
+  "zh-TW": {
+    "page.title": "OpenClaw 互動白板",
+    "lang.title.toEn": "切換成英文",
+    "lang.title.toZh": "切換成繁體中文",
+    "lang.label.toEn": "EN",
+    "lang.label.toZh": "繁中",
+    "user.name": "使用者",
+    "entry.local": "本機",
+    "dialog.title": "確認操作",
+    "dialog.text": "確定要執行嗎？",
+    "dialog.cancel": "取消",
+    "dialog.ok": "確認",
+    "confirm.restore.title": "還原版本",
+    "confirm.restore.body": "將白板還原到 {name}（{count} 個元素）。目前的內容會先自動存成快照，仍可再還原回來。",
+    "confirm.restore.ok": "還原",
+    "status.connected": "已連線",
+    "status.loadFailed": "白板載入失敗，自動同步已暫停",
+    "status.conflictRemote": "白板已被其他端更新（自動同步已暫停，本機修改已保留）",
+    "status.overwriting": "正在以本機內容覆蓋白板…",
+    "status.aiUpdated": "AI 已更新白板",
+    "status.canvasReady": "成品畫布已生成",
+    "status.disconnected": "連線中斷，{sec} 秒後重連",
+    "status.contentConflict": "白板內容衝突，自動同步已暫停",
+    "status.thinking": "OpenClaw 思考與繪製中…",
+    "status.askFailed": "指令送出失敗",
+    "status.queued": "已排隊（第 {pos} 位），前一項完成後自動執行",
+    "status.sent": "已送出，等待 AI 回應…",
+    "status.commentSending": "批次送出評論中…",
+    "status.commentFailed": "評論送出失敗",
+    "status.commentsSent": "已送出 {n} 則評論",
+    "status.toProduct": "正在將白板大綱轉換為互動成品…",
+    "status.toProductFailed": "成品轉換失敗",
+    "status.reloaded": "已重新載入白板",
+    "toast.copiedEntry": "已複製固定入口：{url}",
+    "toast.copyFailed": "複製失敗，請手動複製：{url}",
+    "toast.copyManual": "請手動複製：{url}",
+    "toast.loadFailed": "白板載入失敗（伺服器內容未載入，空場景保護已啟動），自動同步已暫停；請按「重新載入」",
+    "toast.loadFailedNoServer": "白板載入失敗：無法取得伺服器內容，自動同步已暫停；請按「重新載入」重試",
+    "toast.conflictRemote": "白板已被其他端更新：可重新載入，或以本機內容覆蓋",
+    "toast.keptMissing": "本地場景缺少 {n} 個元素，伺服器已保留；請重新載入以取得完整內容",
+    "toast.merged": "已合併其他端的變更（新增 {added}、更新 {updated} 個元素）",
+    "toast.askFailed": "指令送出失敗：{detail}",
+    "toast.queued": "已加入待批次處理佇列",
+    "toast.commentFailed": "評論送出失敗",
+    "toast.toProductFailed": "成品轉換失敗",
+    "toast.autoclassifyFilled": "已填入自動歸類指令，按 Ask OpenClaw 送出",
+    "toast.canvasEmptyZoom": "畫布是空的，沒有可縮放的內容",
+    "toast.zoomedFit": "已縮放至適合畫面",
+    "toast.selectFirst": "請先框選物件，才能縮放至選取範圍",
+    "toast.zoomedSelection": "已縮放至選取範圍",
+    "toast.gridOn": "已開啟網格（間距 20）",
+    "toast.gridOff": "已關閉網格",
+    "toast.snapOn": "已開啟吸附（對齊輔助線）",
+    "toast.snapOff": "已關閉吸附",
+    "toast.templateFailed": "範本插入失敗：{detail}",
+    "toast.templateInserted": "已插入「{name}」：{count} 個元素",
+    "toast.markdownFailed": "Markdown 轉換失敗",
+    "toast.markdownInserted": "已插入 Markdown 內容：{count} 個元素",
+    "toast.restoreFailed": "還原失敗：{detail}",
+    "toast.restored": "已還原至 {name}（rev {rev}）",
+    "toast.exportEmpty": "畫布是空的，沒有可匯出的內容",
+    "toast.pngFailed": "PNG 匯出失敗",
+    "toast.pngDone": "已匯出 PNG",
+    "toast.svgFailedFmt": "SVG 匯出失敗：不支援的輸出格式",
+    "toast.svgDone": "已匯出 SVG",
+    "toast.svgFailed": "SVG 匯出失敗",
+    "toast.jsonFailed": "JSON 匯出失敗",
+    "toast.jsonDone": "已匯出 JSON（元素 + 拓撲）",
+    "toast.mdDone": "已匯出 Markdown 大綱",
+    "toast.mdFailed": "Markdown 匯出失敗",
+    "toast.excalidrawExportFailedDetail": "原生檔匯出失敗：{detail}",
+    "toast.excalidrawExportFailed": "原生檔匯出失敗",
+    "toast.excalidrawDone": "已匯出 .excalidraw（可直接用 Excalidraw 開啟）",
+    "toast.excalidrawImported": "已匯入 {n} 個元素（既有內容保留）",
+    "toast.importFailed": "匯入失敗：{detail}",
+    "toast.importNoServer": "匯入失敗：無法連線伺服器",
+    "toast.fileTooLarge": "檔案超過 20 MB 上限",
+    "toast.invalidJson": "不是有效的 JSON 檔",
+    "toast.emptyComment": "請先輸入評論內容",
+    "toast.commentCreateFailed": "新增評論失敗",
+    "toast.commentCreated": "已新增評論並釘選在畫布上",
+    "toast.replyFailed": "回覆失敗",
+    "toast.statusFailed": "更新狀態失敗",
+    "toast.reactFailed": "表情回應失敗",
+    "toast.voteFailed": "投票失敗",
+    "toast.following": "已跟隨 {name} 的視角",
+    "toast.followStopped": "已停止跟隨",
+    "toast.urlRequired": "請先貼上網址",
+    "toast.previewFailed": "無法取得預覽：{detail}",
+    "toast.linkInserted": "已插入連結預覽卡片：{title}",
+    "toast.embedUrlRequired": "請先貼上影片或設計檔網址",
+    "toast.embedFailed": "無法嵌入：{detail}",
+    "toast.embedElementFailed": "嵌入元素建立失敗",
+    "toast.embedInserted": "已插入 {label} 嵌入（點選元素後按提示即可互動）",
+    "toast.todoRequired": "請先輸入待辦事項（每行一項）",
+    "toast.canvasNotReady": "畫布尚未就緒",
+    "toast.todoFailed": "無法建立待辦清單：{detail}",
+    "toast.todoInserted": "已插入待辦清單（{n} 項）",
+    "toast.codeRequired": "請先貼上程式碼",
+    "toast.codeFailed": "無法建立程式碼區塊：{detail}",
+    "toast.codeInserted": "已插入程式碼區塊",
+    "toast.pdfExportFailed": "PDF 匯出失敗",
+    "toast.pdfExported": "已匯出多頁 PDF",
+    "toast.pdfTooLarge": "PDF 超過 20 MB 上限",
+    "toast.pdfImportFailed": "PDF 匯入失敗：{detail}",
+    "toast.pdfImported": "已匯入 PDF：{n} 頁",
+    "toast.highlightRequired": "請先選取要高亮的文字元素",
+    "toast.highlighted": "已高亮 {n} 段文字",
+    "toast.sketchFailed": "草稿轉換失敗",
+    "toast.noSketch": "沒有可轉換的手繪草稿（形狀不明顯的會略過）",
+    "toast.sketchConverted": "已轉換 {n} 個草稿：{kinds}",
+    "toast.switchExportTab": "請切到「匯出」分頁選擇檔案",
+    "toast.jiraFailed": "Jira payload 產生失敗",
+    "toast.jiraDone": "已產生 Jira 建立議題 payload",
+    "toast.redmineFailed": "Redmine payload 產生失敗",
+    "toast.redmineDone": "已產生 Redmine 建立議題 payload",
+    "toast.unknownError": "未知錯誤",
+    "toast.unsupportedUrl": "不支援的網址",
+    "prompt.markdown": "貼上 Markdown（支援 # 標題、- [ ] 待辦、- 項目、程式碼區塊）",
+    "prompt.markdownSample": "# 標題\n\n- [ ] 待辦事項\n- [x] 已完成\n\n```python\nprint(1)\n```",
+    "autoClassify.prompt": "請幫我把白板上所有零散的便利貼依主題分類，建立分區框並合併重複項目",
+    "embed.label": "外部內容",
+    "pdf.pageName": "白板",
+    "sep.list": "、",
+    "vote.count": "（{c}）",
+    "punct.author": "：",
+    "overlay.comment": "評論",
+    "overlay.replies": "（{n} 則回覆）",
+    "overlay.commentAria": "評論：{title}",
+    "overlay.followTitle": "點擊跟隨此人的視角",
+    "minimap.title": "小地圖",
+    "minimap.aria": "小地圖：點擊可跳至該位置",
+    "tab.view": "視角",
+    "tab.templates": "範本",
+    "tab.history": "歷史",
+    "tab.export": "匯出",
+    "tab.tools": "工具",
+    "tab.comments": "評論",
+    "dock.view.title": "視角導航",
+    "dock.view.note": "縮放範圍 10%–400%；空白鍵拖曳平移；滾輪縮放。",
+    "dock.assist.title": "輔助",
+    "dock.assist.note": "「吸附」對應 Excalidraw 的對齊輔助線（拖曳時自動貼齊其他物件）。",
+    "dock.grid.on": "網格：開",
+    "dock.grid.off": "網格：關",
+    "dock.snap.on": "吸附：開",
+    "dock.snap.off": "吸附：關",
+    "dock.minimap.on": "小地圖：開",
+    "dock.minimap.off": "小地圖：關",
+    "dock.collab.title": "協作",
+    "dock.collab.note": "在線協作者：{n} 人（含自己）。游標會即時顯示在畫布上。",
+    "dock.entries.title": "固定入口",
+    "dock.entries.note": "以下為固定網址（port 固定 18790，不隨 Gateway 重啟改變）。Control UI 的「入口」頁另有隨機 listen port，會變動。",
+    "dock.entries.copyTitle": "複製 {url}",
+    "dock.entries.copyLabel": "{label}：複製網址",
+    "dock.portal.title": "Control UI 入口（現行）",
+    "dock.portal.note": "Control UI「入口」頁用的 Portal 網址，其 hostname／port／token 每次 Gateway 重啟都會變，由自癒服務自動重開並更新下方的現行網址。若顯示「尚未取得」，按右鍵重新整理或等待一分鐘。",
+    "dock.portal.copy": "複製現行入口網址",
+    "dock.portal.refresh": "重新取得",
+    "dock.portal.updatedAt": "更新時間：{time}",
+    "dock.portal.missing": "尚未取得現行入口網址。",
+    "dock.templates.title": "範本庫",
+    "dock.templates.note": "點擊範本會插入到畫布中央，可再自由編輯。",
+    "dock.link.title": "網頁連結預覽",
+    "dock.link.placeholder": "https://example.com/文章",
+    "dock.link.aria": "要轉成預覽卡片的網址",
+    "dock.link.note": "抓取標題、摘要與縮圖；僅允許公開網址（內部位址會被拒絕）。",
+    "dock.markdown.title": "Markdown 轉圖",
+    "dock.markdown.note": "支援 # 標題、- [ ] 待辦清單、- 項目與程式碼區塊。",
+    "dock.history.title": "版本歷史",
+    "dock.history.empty": "尚無快照。每次 AI 改板與強制覆蓋都會自動建立。",
+    "dock.history.item": "rev {rev}・{n} 個元素・{time}",
+    "dock.history.note": "還原前會先保存現況，仍可再還原回來。",
+    "dock.export.imageTitle": "圖像",
+    "dock.export.pdfNote": "PDF 會以每個 Frame 為一頁分頁；沒有 Frame 時輸出單頁。",
+    "dock.excalidraw.title": "Excalidraw 原生檔",
+    "dock.excalidraw.note": "匯出的檔案可直接用 Excalidraw 開啟編輯；匯入只新增內容，既有元素不會被覆蓋（匯入元素會平移到畫布右側）。",
+    "dock.structured.title": "結構化",
+    "dock.structured.note": "JSON 包含完整元素與語意拓撲；Markdown 為分區與流程大綱。",
+    "dock.external.title": "外部任務系統",
+    "dock.external.note": "產生建立議題用的 payload（不主動送出）；Redmine／Jira 的 webhook 可反向呼叫 /api/board/webhook/external 建立白板評論。",
+    "dock.product.title": "成品",
+    "dock.tools.highlightTitle": "文字高亮",
+    "dock.tools.highlightNote": "選取文字元素後按鈕，即在半透明黃色底上標示（Excalidraw 0.17.6 無原生高lighter）。",
+    "dock.tools.sketchTitle": "草稿轉標準圖形",
+    "dock.tools.sketchNote": "自動判定手繪最接近的幾何圖形；形狀不明顯的會略過，轉換後仍可用復原。",
+    "dock.tools.todoTitle": "待辦清單",
+    "dock.tools.todoNote": "勾選框造型取自 Excalidraw Libraries 的 html-input-elements；Excalidraw 原生沒有待辦元素。",
+    "dock.tools.codeTitle": "程式碼區塊",
+    "dock.tools.codeNote": "使用 Cascadia 等寬字體；外框取自 Libraries 的 code-essentials；程式碼不自動換行以保留縮排。",
+    "dock.tools.embedTitle": "外部內容嵌入",
+    "dock.tools.embedNote": "支援 YouTube、Figma、Vimeo。插入後點選灰色方塊，出現「Click to interact」提示後點擊即可在畫布內操作。",
+    "dock.tools.excalidrawImportTitle": "Excalidraw 原生檔匯入",
+    "dock.tools.excalidrawImportNote": "匯入既有 Excalidraw 圖檔；只新增不覆蓋，圖片檔案會一併保留。",
+    "dock.tools.pdfImportTitle": "PDF 匯入（多頁圖片）",
+    "dock.tools.pdfImportNote": "逐頁轉成圖片並排入畫布；上限 20 MB、30 頁。",
+    "dock.comments.newTitle": "新增評論",
+    "dock.comments.listTitle": "討論串（{n}）",
+    "dock.comments.empty": "尚無評論。建立後會在畫布上出現編號釘選。",
+    "dock.aria": "白板功能面板",
+    "label.todoTitle": "標題（可留白）",
+    "label.todoItems": "項目（每行一項）",
+    "label.code": "程式碼",
+    "label.embedUrl": "影片／設計檔網址",
+    "label.importExcalidraw": "匯入 .excalidraw 檔案",
+    "label.cmtTitle": "主旨",
+    "label.cmtBody": "內容（可用 @提及）",
+    "label.cmtVote": "投票選項（選填，逗號分隔）",
+    "label.cmtTimer": "倒數分鐘（選填）",
+    "placeholder.todoTitle": "今日待辦",
+    "placeholder.todoItems": "買牛奶\n寫報告\n寄信",
+    "placeholder.cmtTitle": "例：這個數字要更新",
+    "placeholder.cmtBody": "請 @OpenClaw 檢查這段數字",
+    "placeholder.cmtVote": "方案 A, 方案 B",
+    "placeholder.reply": "回覆…",
+    "aria.pdfImport": "選擇要匯入的 PDF",
+    "aria.reply": "回覆此討論串",
+    "btn.zoomFit": "縮放至適合畫面",
+    "btn.zoomSelection": "縮放至選取範圍",
+    "btn.insertPreview": "插入預覽卡片",
+    "btn.pasteMarkdown": "貼上 Markdown",
+    "btn.refresh": "重新整理",
+    "btn.restore": "還原",
+    "btn.multiPdf": "多頁 PDF",
+    "btn.exportExcalidraw": "匯出 .excalidraw",
+    "btn.oneClickProduct": "一鍵轉成品",
+    "btn.openPreview": "開啟預覽",
+    "btn.highlight": "高亮選取文字",
+    "btn.sketchToShapes": "手繪 → 矩形／橢圓／菱形",
+    "btn.insertTodo": "插入待辦清單",
+    "btn.insertCode": "插入程式碼區塊",
+    "btn.embed": "嵌入到畫布",
+    "btn.chooseExcalidraw": "選擇 .excalidraw 檔案",
+    "btn.createPin": "建立並釘選",
+    "btn.send": "送出",
+    "btn.toProduct": "轉成品",
+    "btn.collapseDock": "收合面板",
+    "btn.openDock": "功能面板",
+    "btn.reload": "重新載入",
+    "btn.overwrite": "以本機內容覆蓋",
+    "btn.reloadDiscard": "重新載入（捨棄本機修改）",
+    "btn.clear": "清空",
+    "btn.flush": "全部送出給 AI",
+    "btn.pin": "加入佇列",
+    "btn.more": "更多",
+    "more.autoClassify": "自動歸類便利貼",
+    "more.openPreview": "開啟成品預覽",
+    "thread.noTitle": "（無主旨）",
+    "thread.vote": "投票：{q}",
+    "thread.reopen": "重新開啟",
+    "thread.resolve": "標記已解決",
+    "topbar.revTitle": "白板版本號",
+    "topbar.reloadTitle": "重新載入伺服器上的白板內容",
+    "topbar.followTitle": "點擊其他使用者的名稱即可跟隨其視角",
+    "topbar.following": "⤷ 跟隨中（{name}）· 停止",
+    "topbar.moreAria": "更多操作",
+    "banner.conflict": "白板已被其他端更新",
+    "banner.conflictRev": "（rev {rev}）",
+    "banner.conflictTail": "，自動同步已暫停（本機修改尚未送出）",
+    "composer.queue": "待批次處理評論：{n} 則（已綁定局部物件）",
+    "composer.selection": "已框選 {n} 項",
+    "composer.boardMode": "全白板模式",
+    "composer.placeholderSelection": "針對框選的物件下指令（例如：延伸列出 3 個階段交付物、轉成時間軸）…",
+    "composer.placeholderBoard": "Ask OpenClaw：在白板上畫出系統架構圖、建立專案時間軸看板…",
+    "composer.aria": "對 OpenClaw 下指令",
+    "composer.pinTitle": "先釘上評論，稍後與其他區塊一起批次送出"
+  },
+  "en": {
+    "page.title": "OpenClaw Interactive Whiteboard",
+    "lang.title.toEn": "Switch to English",
+    "lang.title.toZh": "Switch to Traditional Chinese",
+    "lang.label.toEn": "EN",
+    "lang.label.toZh": "繁中",
+    "user.name": "User",
+    "entry.local": "Local",
+    "dialog.title": "Confirm action",
+    "dialog.text": "Are you sure you want to proceed?",
+    "dialog.cancel": "Cancel",
+    "dialog.ok": "Confirm",
+    "confirm.restore.title": "Restore version",
+    "confirm.restore.body": "Restore the board to {name} ({count} elements). The current content is saved as a snapshot first and can be restored again.",
+    "confirm.restore.ok": "Restore",
+    "status.connected": "Connected",
+    "status.loadFailed": "The board failed to load, auto-sync is paused",
+    "status.conflictRemote": "The board was updated elsewhere (auto-sync paused, local changes kept)",
+    "status.overwriting": "Overwriting the board with local content…",
+    "status.aiUpdated": "AI updated the board",
+    "status.canvasReady": "Canvas generated",
+    "status.disconnected": "Disconnected, reconnecting in {sec}s",
+    "status.contentConflict": "Board content conflict, auto-sync is paused",
+    "status.thinking": "OpenClaw is thinking and drawing…",
+    "status.askFailed": "Failed to send the command",
+    "status.queued": "Queued (position {pos}); it runs after the previous one finishes",
+    "status.sent": "Sent, waiting for the AI response…",
+    "status.commentSending": "Sending the batched comments…",
+    "status.commentFailed": "Failed to send the comment",
+    "status.commentsSent": "Sent {n} comments",
+    "status.toProduct": "Converting the board outline into an interactive product…",
+    "status.toProductFailed": "Product conversion failed",
+    "status.reloaded": "Board reloaded",
+    "toast.copiedEntry": "Fixed entry copied: {url}",
+    "toast.copyFailed": "Copy failed, please copy it manually: {url}",
+    "toast.copyManual": "Please copy it manually: {url}",
+    "toast.loadFailed": "The board failed to load (the server content was not loaded; the empty-scene guard is active); auto-sync is paused. Press \"Reload\".",
+    "toast.loadFailedNoServer": "The board failed to load: could not fetch the server content; auto-sync is paused. Press \"Reload\" to retry.",
+    "toast.conflictRemote": "The board was updated elsewhere: reload it, or overwrite it with the local content",
+    "toast.keptMissing": "The local scene is missing {n} elements (kept by the server); reload to get the complete content",
+    "toast.merged": "Merged changes from other clients (added {added}, updated {updated} elements)",
+    "toast.askFailed": "Failed to send the command: {detail}",
+    "toast.queued": "Added to the batch queue",
+    "toast.commentFailed": "Failed to send the comment",
+    "toast.toProductFailed": "Product conversion failed",
+    "toast.autoclassifyFilled": "Auto-classify prompt filled in; press Ask OpenClaw to send it",
+    "toast.canvasEmptyZoom": "The canvas is empty; there is nothing to zoom to",
+    "toast.zoomedFit": "Zoomed to fit",
+    "toast.selectFirst": "Select objects first to zoom to the selection",
+    "toast.zoomedSelection": "Zoomed to the selection",
+    "toast.gridOn": "Grid enabled (spacing 20)",
+    "toast.gridOff": "Grid disabled",
+    "toast.snapOn": "Snapping enabled (alignment guides)",
+    "toast.snapOff": "Snapping disabled",
+    "toast.templateFailed": "Failed to insert the template: {detail}",
+    "toast.templateInserted": "Inserted \"{name}\": {count} elements",
+    "toast.markdownFailed": "Markdown conversion failed",
+    "toast.markdownInserted": "Inserted Markdown content: {count} elements",
+    "toast.restoreFailed": "Restore failed: {detail}",
+    "toast.restored": "Restored to {name} (rev {rev})",
+    "toast.exportEmpty": "The canvas is empty; there is nothing to export",
+    "toast.pngFailed": "PNG export failed",
+    "toast.pngDone": "PNG exported",
+    "toast.svgFailedFmt": "SVG export failed: unsupported output format",
+    "toast.svgDone": "SVG exported",
+    "toast.svgFailed": "SVG export failed",
+    "toast.jsonFailed": "JSON export failed",
+    "toast.jsonDone": "JSON exported (elements + topology)",
+    "toast.mdDone": "Markdown outline exported",
+    "toast.mdFailed": "Markdown export failed",
+    "toast.excalidrawExportFailedDetail": "Native file export failed: {detail}",
+    "toast.excalidrawExportFailed": "Native file export failed",
+    "toast.excalidrawDone": ".excalidraw exported (you can open it directly in Excalidraw)",
+    "toast.excalidrawImported": "Imported {n} elements (existing content kept)",
+    "toast.importFailed": "Import failed: {detail}",
+    "toast.importNoServer": "Import failed: cannot reach the server",
+    "toast.fileTooLarge": "The file exceeds the 20 MB limit",
+    "toast.invalidJson": "Not a valid JSON file",
+    "toast.emptyComment": "Enter the comment content first",
+    "toast.commentCreateFailed": "Failed to create the comment",
+    "toast.commentCreated": "Comment added and pinned on the canvas",
+    "toast.replyFailed": "Failed to reply",
+    "toast.statusFailed": "Failed to update the status",
+    "toast.reactFailed": "Failed to react",
+    "toast.voteFailed": "The vote failed",
+    "toast.following": "Following {name}",
+    "toast.followStopped": "Stopped following",
+    "toast.urlRequired": "Paste a URL first",
+    "toast.previewFailed": "Could not fetch the preview: {detail}",
+    "toast.linkInserted": "Link preview card inserted: {title}",
+    "toast.embedUrlRequired": "Paste a video or design file URL first",
+    "toast.embedFailed": "Could not embed: {detail}",
+    "toast.embedElementFailed": "Failed to create the embed element",
+    "toast.embedInserted": "Inserted the {label} embed (select the element and follow the hint to interact)",
+    "toast.todoRequired": "Enter the todo items first (one per line)",
+    "toast.canvasNotReady": "The canvas is not ready yet",
+    "toast.todoFailed": "Could not create the todo list: {detail}",
+    "toast.todoInserted": "Todo list inserted ({n} items)",
+    "toast.codeRequired": "Paste the code first",
+    "toast.codeFailed": "Could not create the code block: {detail}",
+    "toast.codeInserted": "Code block inserted",
+    "toast.pdfExportFailed": "PDF export failed",
+    "toast.pdfExported": "Multi-page PDF exported",
+    "toast.pdfTooLarge": "The PDF exceeds the 20 MB limit",
+    "toast.pdfImportFailed": "PDF import failed: {detail}",
+    "toast.pdfImported": "PDF imported: {n} pages",
+    "toast.highlightRequired": "Select the text elements to highlight first",
+    "toast.highlighted": "Highlighted {n} text elements",
+    "toast.sketchFailed": "Sketch conversion failed",
+    "toast.noSketch": "No convertible hand-drawn sketch (shapes that are not clear are skipped)",
+    "toast.sketchConverted": "Converted {n} sketches: {kinds}",
+    "toast.switchExportTab": "Switch to the Export tab to choose a file",
+    "toast.jiraFailed": "Failed to generate the Jira payload",
+    "toast.jiraDone": "Jira issue payload generated",
+    "toast.redmineFailed": "Failed to generate the Redmine payload",
+    "toast.redmineDone": "Redmine issue payload generated",
+    "toast.unknownError": "Unknown error",
+    "toast.unsupportedUrl": "Unsupported URL",
+    "prompt.markdown": "Paste Markdown (supports # headings, - [ ] todos, - items and code blocks)",
+    "prompt.markdownSample": "# Heading\n\n- [ ] Todo item\n- [x] Done\n\n```python\nprint(1)\n```",
+    "autoClassify.prompt": "Please group all the scattered sticky notes on the board by topic, create section frames, and merge duplicated items",
+    "embed.label": "External content",
+    "pdf.pageName": "Board",
+    "sep.list": ", ",
+    "vote.count": " ({c})",
+    "punct.author": ": ",
+    "overlay.comment": "Comment",
+    "overlay.replies": " ({n} replies)",
+    "overlay.commentAria": "Comment: {title}",
+    "overlay.followTitle": "Click to follow this person's view",
+    "minimap.title": "Minimap",
+    "minimap.aria": "Minimap: click to jump to that position",
+    "tab.view": "View",
+    "tab.templates": "Templates",
+    "tab.history": "History",
+    "tab.export": "Export",
+    "tab.tools": "Tools",
+    "tab.comments": "Comments",
+    "dock.view.title": "View navigation",
+    "dock.view.note": "Zoom range 10%–400%; drag with the space bar to pan; scroll to zoom.",
+    "dock.assist.title": "Assist",
+    "dock.assist.note": "\"Snapping\" maps to Excalidraw's alignment guides (objects snap to each other while dragging).",
+    "dock.grid.on": "Grid: on",
+    "dock.grid.off": "Grid: off",
+    "dock.snap.on": "Snapping: on",
+    "dock.snap.off": "Snapping: off",
+    "dock.minimap.on": "Minimap: on",
+    "dock.minimap.off": "Minimap: off",
+    "dock.collab.title": "Collaboration",
+    "dock.collab.note": "Online collaborators: {n} (including yourself). Cursors show up on the canvas in real time.",
+    "dock.entries.title": "Fixed entries",
+    "dock.entries.note": "These are fixed URLs (port 18790, they do not change on Gateway restarts). The Control UI \"Entries\" page uses a random listen port that changes.",
+    "dock.entries.copyTitle": "Copy {url}",
+    "dock.entries.copyLabel": "{label}: copy URL",
+    "dock.portal.title": "Control UI entry (current)",
+    "dock.portal.note": "The Portal URL used by the Control UI \"Entries\" page — its hostname, port and token change on every Gateway restart. The self-healing service reopens it automatically and updates the current URL below. If it shows \"not available yet\", reload the page or wait a minute.",
+    "dock.portal.copy": "Copy the current entry URL",
+    "dock.portal.refresh": "Fetch again",
+    "dock.portal.updatedAt": "Updated at: {time}",
+    "dock.portal.missing": "The current entry URL is not available yet.",
+    "dock.templates.title": "Template library",
+    "dock.templates.note": "Clicking a template inserts it in the middle of the canvas; you can edit it freely afterwards.",
+    "dock.link.title": "Web link preview",
+    "dock.link.placeholder": "https://example.com/article",
+    "dock.link.aria": "URL to turn into a preview card",
+    "dock.link.note": "Fetches the title, summary and thumbnail; only public URLs are allowed (internal addresses are rejected).",
+    "dock.markdown.title": "Markdown to diagram",
+    "dock.markdown.note": "Supports # headings, - [ ] todo lists, - items and code blocks.",
+    "dock.history.title": "Version history",
+    "dock.history.empty": "No snapshots yet. Every AI change and every forced overwrite creates one automatically.",
+    "dock.history.item": "rev {rev}・{n} elements・{time}",
+    "dock.history.note": "The current state is saved before restoring, so you can still restore it again.",
+    "dock.export.imageTitle": "Images",
+    "dock.export.pdfNote": "The PDF is paginated by Frame; without a Frame it outputs a single page.",
+    "dock.excalidraw.title": "Excalidraw native file",
+    "dock.excalidraw.note": "Exported files open directly in Excalidraw; importing only adds content and never overwrites existing elements (imported elements are moved to the right of the canvas).",
+    "dock.structured.title": "Structured",
+    "dock.structured.note": "JSON contains the full elements and the semantic topology; Markdown is a section and flow outline.",
+    "dock.external.title": "External issue trackers",
+    "dock.external.note": "Generates an issue-creation payload (it is not sent automatically); Redmine/Jira webhooks can call /api/board/webhook/external in reverse to create a board comment.",
+    "dock.product.title": "Product",
+    "dock.tools.highlightTitle": "Text highlight",
+    "dock.tools.highlightNote": "After selecting text elements, press the button to mark them with a translucent yellow background (Excalidraw 0.17.6 has no native highlighter).",
+    "dock.tools.sketchTitle": "Sketch to standard shapes",
+    "dock.tools.sketchNote": "Automatically picks the closest geometric shape; shapes that are not clear are skipped, and the result can still be restored.",
+    "dock.tools.todoTitle": "Todo list",
+    "dock.tools.todoNote": "The checkbox style comes from the html-input-elements library in Excalidraw Libraries; Excalidraw has no native todo element.",
+    "dock.tools.codeTitle": "Code block",
+    "dock.tools.codeNote": "Uses a monospaced font such as Cascadia; the frame comes from the code-essentials library; code does not wrap so that the indentation is preserved.",
+    "dock.tools.embedTitle": "External content embed",
+    "dock.tools.embedNote": "Supports YouTube, Figma and Vimeo. After inserting, select the grey box and click it once the \"Click to interact\" hint appears.",
+    "dock.tools.excalidrawImportTitle": "Excalidraw native file import",
+    "dock.tools.excalidrawImportNote": "Imports an existing Excalidraw file; it only adds content and keeps the image files.",
+    "dock.tools.pdfImportTitle": "PDF import (multi-page images)",
+    "dock.tools.pdfImportNote": "Each page is converted to an image and placed on the canvas; the limits are 20 MB and 30 pages.",
+    "dock.comments.newTitle": "New comment",
+    "dock.comments.listTitle": "Threads ({n})",
+    "dock.comments.empty": "No comments yet. Numbered pins appear on the canvas once you create one.",
+    "dock.aria": "Board feature panel",
+    "label.todoTitle": "Title (optional)",
+    "label.todoItems": "Items (one per line)",
+    "label.code": "Code",
+    "label.embedUrl": "Video / design file URL",
+    "label.importExcalidraw": "Import a .excalidraw file",
+    "label.cmtTitle": "Subject",
+    "label.cmtBody": "Content (@mentions allowed)",
+    "label.cmtVote": "Vote options (optional, comma separated)",
+    "label.cmtTimer": "Countdown minutes (optional)",
+    "placeholder.todoTitle": "Today's todos",
+    "placeholder.todoItems": "Buy milk\nWrite the report\nSend the email",
+    "placeholder.cmtTitle": "e.g. this number needs updating",
+    "placeholder.cmtBody": "Ask @OpenClaw to check this number",
+    "placeholder.cmtVote": "Option A, Option B",
+    "placeholder.reply": "Reply…",
+    "aria.pdfImport": "PDF file to import",
+    "aria.reply": "Reply to this thread",
+    "btn.zoomFit": "Zoom to fit",
+    "btn.zoomSelection": "Zoom to the selection",
+    "btn.insertPreview": "Insert a preview card",
+    "btn.pasteMarkdown": "Paste Markdown",
+    "btn.refresh": "Refresh",
+    "btn.restore": "Restore",
+    "btn.multiPdf": "Multi-page PDF",
+    "btn.exportExcalidraw": "Export .excalidraw",
+    "btn.oneClickProduct": "Turn into a product",
+    "btn.openPreview": "Open the preview",
+    "btn.highlight": "Highlight the selected text",
+    "btn.sketchToShapes": "Hand-drawn → rectangle / ellipse / diamond",
+    "btn.insertTodo": "Insert a todo list",
+    "btn.insertCode": "Insert a code block",
+    "btn.embed": "Embed on the canvas",
+    "btn.chooseExcalidraw": "Choose a .excalidraw file",
+    "btn.createPin": "Create and pin",
+    "btn.send": "Send",
+    "btn.toProduct": "To product",
+    "btn.collapseDock": "Collapse panel",
+    "btn.openDock": "Panel",
+    "btn.reload": "Reload",
+    "btn.overwrite": "Overwrite with the local content",
+    "btn.reloadDiscard": "Reload (discard the local changes)",
+    "btn.clear": "Clear",
+    "btn.flush": "Send all to the AI",
+    "btn.pin": "Add to the queue",
+    "btn.more": "More",
+    "more.autoClassify": "Auto-classify the sticky notes",
+    "more.openPreview": "Open the product preview",
+    "thread.noTitle": "(no subject)",
+    "thread.vote": "Vote: {q}",
+    "thread.reopen": "Reopen",
+    "thread.resolve": "Mark as resolved",
+    "topbar.revTitle": "Board revision",
+    "topbar.reloadTitle": "Reload the board content from the server",
+    "topbar.followTitle": "Click another user's name to follow their view",
+    "topbar.following": "⤷ Following ({name}) · Stop",
+    "topbar.moreAria": "More actions",
+    "banner.conflict": "The board was updated elsewhere",
+    "banner.conflictRev": " (rev {rev})",
+    "banner.conflictTail": ", auto-sync is paused (the local changes have not been sent yet)",
+    "composer.queue": "Batched comments pending: {n} (bound to local objects)",
+    "composer.selection": "{n} selected",
+    "composer.boardMode": "Whole-board mode",
+    "composer.placeholderSelection": "Give an instruction for the selected objects (e.g. list 3 phase deliverables, turn it into a timeline)…",
+    "composer.placeholderBoard": "Ask OpenClaw: draw a system architecture diagram on the board, build a project timeline board…",
+    "composer.aria": "Give an instruction to OpenClaw",
+    "composer.pinTitle": "Pin the comment first, then send it together with the other blocks in a batch"
+  }
+};
+
+// The language currently in effect ("zh-TW" or "en"); t() reads it, so text can be looked up from anywhere (including module scope).
+var I18N_LANG = "zh-TW";
+var I18N_STORE_KEY = "wb.lang";
+
+function currentLang() {
+  return I18N_LANG;
+}
+
+// Look up text: try the current language first, then zh-TW, and finally fall back to the key itself.
+function t(key, vars) {
+  var dict = I18N[I18N_LANG] || I18N["zh-TW"];
+  var s = (dict && dict[key] != null) ? dict[key] : (I18N["zh-TW"][key] != null ? I18N["zh-TW"][key] : key);
+  if (vars) {
+    s = String(s).replace(/\{(\w+)\}/g, function (m, name) {
+      return vars[name] != null && vars[name] !== undefined ? String(vars[name]) : m;
+    });
+  }
+  return s;
+}
+
+// Switch language: write to localStorage, update <html lang>, and notify React to re-render.
+function setLang(lang) {
+  if (lang !== "zh-TW" && lang !== "en") { return; }
+  I18N_LANG = lang;
+  try { window.localStorage.setItem(I18N_STORE_KEY, lang); } catch (err) { /* Private mode: ignore */ }
+  try { document.documentElement.lang = lang; } catch (err) { /* ignore */ }
+  try { window.dispatchEvent(new Event("wb:langchange")); } catch (err) { /* ignore */ }
+}
+
+// Read the persisted language; missing / invalid / failed read (private mode) all fall back to zh-TW.
+function readStoredLang() {
+  try {
+    var v = window.localStorage.getItem(I18N_STORE_KEY);
+    if (v === "zh-TW" || v === "en") { return v; }
+  } catch (err) { /* Read failed → default value */ }
+  return "zh-TW";
+}
+
+// Backend error messages: the wire format is primarily Chinese, with English in the "_en" twin field.
+function pickMsg(obj, base) {
+  if (!obj || typeof obj !== "object") { return ""; }
+  var zh = obj[base];
+  if (typeof zh !== "string" || !zh) { return ""; }
+  if (I18N_LANG === "en") {
+    var en = obj[base + "_en"];
+    if (typeof en === "string" && en) { return en; }
+  }
+  return zh;
+}
+
+// Apply text to static (non-React) markup: <element data-i18n="key">.
+function applyStaticI18n() {
+  var nodes = document.querySelectorAll("[data-i18n]");
+  for (var i = 0; i < nodes.length; i++) {
+    var key = nodes[i].getAttribute("data-i18n");
+    if (key) { nodes[i].textContent = t(key); }
+  }
+}
+
+I18N_LANG = readStoredLang();
+try { document.documentElement.lang = I18N_LANG; } catch (err) { /* ignore */ }
+
+
+// Fixed entry points: the port is fixed at 18790; the hostname depends on the deployment environment.
+// Deployers can use <meta name="whiteboard-entries" content="LAN:192.168.1.10,Tailscale:100.64.0.1"> (the labels are free-form)
+// Overrides the defaults; when unset, only the local entry point is shown.
+// Note: the Control UI "entries" page uses the Portal's random listen port (it changes on every restart),
+// so the fixed entry points always go through the whiteboard's own fixed port.
 function buildFixedEntries() {
   var port = window.location.port || "18790";
-  var entries = [{ label: "本機", url: "http://127.0.0.1:" + port + "/board" }];
+  var entries = [{ label: t("entry.local"), url: "http://127.0.0.1:" + port + "/board" }];
   var meta = document.querySelector('meta[name="whiteboard-entries"]');
   if (meta && meta.content) {
     meta.content.split(",").forEach(function (pair) {
@@ -378,7 +984,9 @@ function buildFixedEntries() {
   }
   return entries;
 }
-var FIXED_ENTRIES = buildFixedEntries();
+// The entry list is rebuilt live at render time: the labels contain localized text,
+// if it were frozen at module load time, the labels would stay in the old language after switching.
+function fixedEntries() { return buildFixedEntries(); }
 
 var API = {
   state: function () { return fetch("/api/board/state", { credentials: "same-origin" }).then(function (r) { return r.json(); }); },
@@ -555,13 +1163,13 @@ var API = {
 
 };
 
-// 元素簽章：只取會影響內容的穩定欄位，用來辨識「onChange 是否只是剛套用遠端場景的回音」。
-// 比對指紋而非時間窗：時間窗在背景分頁被節流時會失效，導致 AI 的場景被前端原封寫回。
+// Element signature: only the stable fields that affect content are taken, used to tell whether an onChange is merely an echo of the remote scene that was just applied.
+// Compare fingerprints rather than a time window: a time window fails when a background tab is throttled, causing the AI's scene to be written back verbatim by the frontend.
 //
-// 刻意排除 version / versionNonce：Excalidraw 在 restore 階段會 mutate 元素
-// （重算 version/versionNonce），若納入簽章，伺服器原始 payload 的簽章與
-// restore 後場景的簽章必然不等 → 回音永遠偵測不到。
-// 依 id 排序：元素順序不應影響指紋。
+// Deliberately exclude version / versionNonce: Excalidraw mutates the elements during the restore stage
+// (recomputing version/versionNonce); if they were part of the signature, the signature of the
+// server's original payload and that of the scene after restore would never be equal → the echo could never be detected.
+// Sort by id: element order must not affect the fingerprint.
 function sceneSignature(elements) {
   try {
     var rows = (elements || []).map(function (el) {
@@ -586,7 +1194,7 @@ function confirmDialog(title, text, okLabel) {
     var dlg = document.getElementById("confirm-dialog");
     document.getElementById("confirm-title").textContent = title;
     document.getElementById("confirm-text").textContent = text;
-    document.getElementById("confirm-ok").textContent = okLabel || "確認";
+    document.getElementById("confirm-ok").textContent = okLabel || t("dialog.ok");
     var okBtn = document.getElementById("confirm-ok");
     var cancelBtn = document.getElementById("confirm-cancel");
     function cleanup(result) {
@@ -608,28 +1216,28 @@ function confirmDialog(title, text, okLabel) {
 }
 
 
-// 元素還原（restore）。
+// Element restore.
 //
-// 為什麼必要：Excalidraw 的 updateScene() **不會**執行元素 restore，
-// 文字元素因此缺 baseline，渲染時 (height - baseline) 為 NaN → 文字完全不繪製
-// （方塊看起來是空的）。任何把外部產生的元素塞進場景的路徑都必須先 restore。
+// Why this is necessary: Excalidraw's updateScene() does **not** perform element restore,
+// so text elements end up without a baseline, and (height - baseline) is NaN at render time → the text is not drawn at all
+// (the box looks empty). Any path that injects externally produced elements into the scene must restore first.
 function restoreElementsSafe(elements) {
   try {
     if (window.ExcalidrawLib && window.ExcalidrawLib.restoreElements) {
       return window.ExcalidrawLib.restoreElements(elements, null);
     }
   } catch (err) {
-    // restore 失敗時仍以原元素載入（寧可版面偏移，也不要整張空白）
+    // If restore fails, still load the original elements (a slightly misaligned layout is better than an entirely blank canvas)
   }
   return elements;
 }
 
-// 取得場景中的圖片檔案（Excalidraw 的 BinaryFiles）。
+// Get the image files in the scene (Excalidraw's BinaryFiles).
 //
-// 0.17.6 bundle 實測：二進位檔存在**獨立的 this.files**（不是 appState.files）。
-//   - 寫入：api.addFiles([{id, mimeType, dataURL, created}])（updateScene 會忽略 files）
-//   - 讀出：api.getFiles()
-//   - appState.files 在 0.17.6 不存在 → 塞進去不會生效，渲染層收不到
+// Measured on the 0.17.6 bundle: the binary files live in a **separate this.files** (not appState.files).
+//   - Write: api.addFiles([{id, mimeType, dataURL, created}]) (updateScene ignores files)
+//   - Read: api.getFiles()
+//   - appState.files does not exist in 0.17.6 → putting files there has no effect and the render layer never receives them
 function sceneFiles(api) {
   if (!api) { return {}; }
   var out = {};
@@ -644,10 +1252,10 @@ function sceneFiles(api) {
   return out;
 }
 
-// 把檔案灌進 Excalidraw 的 this.files（0.17.6 的唯一寫入途徑）。
+// Pour the files into Excalidraw's this.files (the only write path in 0.17.6).
 //
-// 順序很重要：必須**先** updateScene 放元素，**再** addFiles，
-// 否則 addFiles 掃描場景時找不到對應的圖片元素，渲染快取不會重建。
+// Order matters: you must **first** call updateScene to put the elements in, **then** call addFiles,
+// otherwise addFiles finds no matching image elements while scanning the scene and the render cache is not rebuilt.
 function addFilesToScene(api, files) {
   if (!api || !files) { return 0; }
   var list = [];
@@ -671,7 +1279,7 @@ function addFilesToScene(api, files) {
   return 0;
 }
 
-// 下載 blob（PNG／SVG／JSON／Markdown 匯出共用）
+// Download a blob (shared by the PNG / SVG / JSON / Markdown exports)
 function downloadBlob(blob, filename) {
   var url = URL.createObjectURL(blob);
   var a = document.createElement("a");
@@ -685,20 +1293,20 @@ function downloadBlob(blob, filename) {
   }, 1000);
 }
 
-// 場景座標 → 視窗座標（相對於畫布容器）
-// Excalidraw 的變換：viewport = (scene + offset) * zoom - scroll
-// Excalidraw 0.17.6 座標慣例（由 UMD bundle 實測確認）：
-//   client = (scene + scroll) * zoom + offset      ← client 是 viewport 座標
+// Scene coordinates → window coordinates (relative to the canvas container)
+// Excalidraw's transform: viewport = (scene + offset) * zoom - scroll
+// Excalidraw 0.17.6 coordinate conventions (confirmed by measuring the UMD bundle):
+//   client = (scene + scroll) * zoom + offset      ← client is a viewport coordinate
 //   scene  = (client - offset) / zoom - scroll
 //
-// 其中 offsetLeft / offsetTop 來自 excalidrawContainer.getBoundingClientRect()，
-// 是 **Excalidraw 容器在 viewport 中的位置**（不是畫布在容器內的偏移）。
+// where offsetLeft / offsetTop come from excalidrawContainer.getBoundingClientRect(),
+// and are the **position of the Excalidraw container within the viewport** (not the canvas offset inside the container).
 //
-// scrollX / scrollY 是「螢幕像素」單位的平移量，**不是場景單位**。
-// 弄錯會讓小地圖視窗框、評論釘選、插入位置在平移／縮放後全部錯位。
+// scrollX / scrollY are pan offsets in **screen pixel** units, **not scene units**.
+// Getting this wrong misaligns the minimap viewport frame, comment pins and insertion positions after any pan or zoom.
 //
-// 以下兩個函式的輸入／輸出都是「容器相對座標」（覆蓋層與 Excalidraw 容器同原點），
-// 因此 viewport 座標與容器相對座標相差的 offset 項在此相消。
+// The inputs/outputs of the two functions below are both "container-relative coordinates" (the overlay and the Excalidraw container share the same origin),
+// so the offset term that differs between viewport coordinates and container-relative coordinates cancels out here.
 function sceneToViewport(sx, sy, view) {
   if (!view) { return null; }
   var zoom = view.zoom || 1;
@@ -708,7 +1316,7 @@ function sceneToViewport(sx, sy, view) {
   };
 }
 
-// 容器相對座標 → 場景座標
+// Container-relative coordinates → scene coordinates
 function viewportToScene(vx, vy, view) {
   if (!view) { return { x: 0, y: 0 }; }
   var zoom = view.zoom || 1;
@@ -718,7 +1326,7 @@ function viewportToScene(vx, vy, view) {
   };
 }
 
-// 畫布中心對應的場景座標（插入範本／卡片時用）
+// The scene coordinates of the canvas center (used when inserting a template / card)
 function canvasCenterScene(app) {
   var zoom = app.zoom ? app.zoom.value : 1;
   return {
@@ -727,7 +1335,7 @@ function canvasCenterScene(app) {
   };
 }
 
-// 小地圖資料：所有元素的包圍盒
+// Minimap data: the bounding box of all elements
 function computeMiniData(elements) {
   var boxes = [];
   var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -748,12 +1356,12 @@ function computeMiniData(elements) {
   return { minX: minX, minY: minY, w: w, h: h, boxes: boxes };
 }
 
-// 即時視角：Excalidraw 的 onChange 只在「場景」變動時觸發，
-// onScrollChange 只涵蓋捲動 —— 縮放與容器尺寸變動都不在其中。
-// 因此需要即時視角的元件自行以 rAF 讀取 appState：
-//   - 只在數值真的變化時才 setState（平移時才會重繪）
-//   - 分頁隱藏時暫停（背景分頁不應空轉，符合瀏覽器節流行為）
-//   - 掛在子層而非父層 → 平移不會讓整個白板（含 Excalidraw 子樹）重繪
+// Live viewport: Excalidraw's onChange only fires when the "scene" changes,
+// and onScrollChange only covers scrolling — neither zooming nor container resizing is included.
+// so components that need a live viewport read appState themselves via rAF:
+//   - call setState only when the values really change (so it re-renders while panning)
+//   - pause while the tab is hidden (a background tab should not spin, matching browser throttling behavior)
+//   - attach to the child layer rather than the parent layer → panning does not re-render the whole whiteboard (including the Excalidraw subtree)
 function useLiveViewport(apiRef, enabled) {
   var [view, setView] = useState(null);
   useEffect(function () {
@@ -812,23 +1420,23 @@ function useLiveViewport(apiRef, enabled) {
   return view;
 }
 
-// 疊層（評論釘選 + 其他使用者游標）：位置需即時視角，故自行訂閱
+// The overlay layer (comment pins + other users' cursors): the positions need a live viewport, so it subscribes on its own
 function OverlayLayer(props) {
   var view = useLiveViewport(props.apiRef, true);
   return h("div", { className: "overlay-layer" },
-    props.threads.map(function (t, i) {
-      var p = sceneToViewport(t.x, t.y, view);
+    props.threads.map(function (th, i) {
+      var p = sceneToViewport(th.x, th.y, view);
       if (!p) { return null; }
       return h("button", {
-        key: t.id,
+        key: th.id,
         type: "button",
         className: "comment-pin"
-          + (t.status === "resolved" ? " resolved" : "")
-          + (props.activeThreadId === t.id ? " active" : ""),
+          + (th.status === "resolved" ? " resolved" : "")
+          + (props.activeThreadId === th.id ? " active" : ""),
         style: { left: p.x + "px", top: p.y + "px" },
-        title: (t.title || t.body || "評論") + "（" + (t.reply_count || 0) + " 則回覆）",
-        "aria-label": "評論：" + (t.title || t.body),
-        onClick: function () { props.onSelectThread(t.id); }
+        title: (th.title || th.body || t("overlay.comment")) + t("overlay.replies", { n: th.reply_count || 0 }),
+        "aria-label": t("overlay.commentAria", { title: th.title || th.body }),
+        onClick: function () { props.onSelectThread(th.id); }
       }, String(i + 1));
     }),
     props.presences.filter(function (p) { return p.client_id !== props.clientId; })
@@ -842,7 +1450,7 @@ function OverlayLayer(props) {
           h("span", {
             className: "peer-name",
             style: { background: p.color || "#1971c2" },
-            title: "點擊跟隨此人的視角",
+            title: t("overlay.followTitle"),
             role: "button",
             tabIndex: 0,
             onClick: function () { props.onFollow(p); },
@@ -852,7 +1460,7 @@ function OverlayLayer(props) {
                 props.onFollow(p);
               }
             }
-          }, (props.followId === p.client_id ? "⤷ " : "") + (p.name || "使用者")),
+          }, (props.followId === p.client_id ? "⤷ " : "") + (p.name || t("user.name"))),
           h("svg", { width: 18, height: 18, viewBox: "0 0 18 18" },
             h("path", { d: "M2 1 L16 9 L9 10.5 L6 16 Z", fill: p.color || "#1971c2" }))
         );
@@ -860,10 +1468,10 @@ function OverlayLayer(props) {
   );
 }
 
-// 小地圖元件（Excalidraw 0.17 內建無此功能，自製）
+// Minimap component (Excalidraw 0.17 has no such feature; custom-built)
 function MiniMapView(props) {
   var data = props.data;
-  // 視窗框必須即時：平移／縮放都要跟著畫面走
+  // The viewport frame must be live: panning and zooming must both follow the scene
   var view = useLiveViewport(props.apiRef, true);
   if (!data) { return null; }
   var W = 188, H = 128;
@@ -871,8 +1479,8 @@ function MiniMapView(props) {
   var offX = (W - data.w * scale) / 2;
   var offY = (H - data.h * scale) / 2;
   var zoom = (view && view.zoom) || 1;
-  // 畫布可見區在場景座標中的範圍：
-  //   左緣 = -scrollX、右緣 = width / zoom - scrollX（scrollX 是螢幕像素）
+  // The range of the visible canvas area in scene coordinates:
+  //   left edge = -scrollX, right edge = width / zoom - scrollX (scrollX is in screen pixels)
   var vx = -((view && view.scrollX) || 0);
   var vy = -((view && view.scrollY) || 0);
   var vw = ((view && view.width) || 800) / zoom;
@@ -888,7 +1496,7 @@ function MiniMapView(props) {
       var sy = (ev.clientY - rect.top - offY) / scale + data.minY;
       if (props.onJump) { props.onJump(sx, sy); }
     },
-    role: "img", "aria-label": "小地圖：點擊可跳至該位置"
+    role: "img", "aria-label": t("minimap.aria")
   },
     data.boxes.map(function (b, i) {
       return h("rect", {
@@ -911,14 +1519,15 @@ function WhiteboardApp() {
   var [prompt, setPrompt] = useState("");
   var [queue, setQueue] = useState([]);
   var [revision, setRevision] = useState(0);
-  var [statusMsg, setStatusMsg] = useState("已連線");
+  var [statusMsg, setStatusMsg] = useState(t("status.connected"));
+  var [langState, setLangState] = useState(I18N_LANG);
   var [busy, setBusy] = useState(false);
   var [failed, setFailed] = useState(false);
   var [conflict, setConflict] = useState(null);
   var [toast, setToast] = useState("");
   var [canvasReady, setCanvasReady] = useState(false);
 
-  // ── Module 1／4／5／6 面板狀態 ──
+  // ── Module 1/4/5/6 panel state ──
   var [dockOpen, setDockOpen] = useState(true);
   var [dockTab, setDockTab] = useState("view");
   var [templates, setTemplates] = useState([]);
@@ -937,7 +1546,15 @@ function WhiteboardApp() {
   var [miniData, setMiniData] = useState(null);
   var [sceneVersion, setSceneVersion] = useState(0);
   var [tick, setTick] = useState(0);
-  // 跟隨模式（spotlight）：跟著某位協作者的視角移動
+
+  // Language switching: setLang() dispatches a "wb:langchange" event; here it is wired into React state,
+  // triggering a re-render of the whole component tree (all text is fetched via t() during render).
+  useEffect(function () {
+    var onLangChange = function () { setLangState(I18N_LANG); applyStaticI18n(); };
+    window.addEventListener("wb:langchange", onLangChange);
+    return function () { window.removeEventListener("wb:langchange", onLangChange); };
+  }, []);
+  // Follow mode (spotlight): move along with a certain collaborator's viewport
   var [followId, setFollowId] = useState(null);
   var followIdRef = useRef(null);
   var [linkUrl, setLinkUrl] = useState("");
@@ -945,11 +1562,11 @@ function WhiteboardApp() {
   var [todoText, setTodoText] = useState("");
   var [todoTitle, setTodoTitle] = useState("");
   var [codeText, setCodeText] = useState("");
-  // 現行 Control UI 入口網址（Portal 每次重開的隨機網址，由自癒回合寫入）
+  // The current Control UI entry URL (the Portal's random URL on each restart, written by the self-healing round)
   var [portalUrl, setPortalUrl] = useState(null);
 
   var remoteSceneSig = useRef(null);
-  // 每個瀏覽器分頁一個 client id（sessionStorage），用於 presence 游標識別。
+  // One client id per browser tab (sessionStorage), used to identify presence cursors.
   var clientIdRef = useRef(null);
   if (!clientIdRef.current) {
     clientIdRef.current = (function () {
@@ -967,26 +1584,26 @@ function WhiteboardApp() {
     })();
   }
   var lastSceneSig = useRef(null);
-  // 載入失敗旗標：伺服器內容沒載進來時，必須禁止任何自動同步，
-  // 否則空場景會被寫回伺服器、覆蓋既有內容（2026-11-25 實測事故）。
+  // Load-failure flag: when the server content has not been loaded in, all automatic sync must be forbidden,
+  // otherwise the empty scene is written back to the server and overwrites existing content (a real incident measured on 2026-11-25).
   var loadFailedRef = useRef(false);
   var serverElementCount = useRef(0);
-  // 載入「嘗試是否已結束」旗標：背景分頁的 fetch 會被瀏覽器節流而遲遲不完成，
-  // 此時絕不可解除載入護欄（否則空場景會被同步回去覆蓋伺服器內容）。
+  // Flag for "whether the load attempt has finished": fetches in a background tab are throttled by the browser and complete very late,
+  // and at that moment the load guard must never be released (otherwise the empty scene would be synced back and overwrite the server content).
   var loadCompleted = useRef(false);
   var loadRetryCount = useRef(0);
   var forcePending = useRef(false);
-  // 載入中：在初始場景套用完成前不允許任何同步寫入。
-  // Excalidraw 掛載時會先觸發一次「空場景」onChange；若不擋下，該次同步會在
-  // 700ms 延遲後、帶著「已是伺服器最新值」的 baseRevision 送出 →
-  // 伺服器上的白板被空場景整份覆蓋（元素歸零）。
+  // Loading: no sync writes are allowed until the initial scene has been applied.
+  // When Excalidraw mounts it first fires an "empty scene" onChange; if that is not blocked, the sync will,
+  // after a 700ms delay, be sent with a baseRevision that is "already the latest server value" →
+  // and the whiteboard on the server is overwritten wholesale by the empty scene (the element count drops to zero).
   var hydrating = useRef(true);
   var syncTimer = useRef(null);
   var pendingSync = useRef(false);
   var conflictRef = useRef(false);
   var lastKnownRevision = useRef(0);
   var esRef = useRef(null);
-  // 已送上伺服器的圖片檔案 id（避免每次同步都重傳整包 base64）
+  // Ids of the image files already uploaded to the server (avoid re-sending the whole base64 package on every sync)
   var uploadedFileIds = useRef({});
 
   var loadPortalUrl = useCallback(function () {
@@ -1004,13 +1621,13 @@ function WhiteboardApp() {
   var handleCopyEntry = useCallback(function (url) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(function () {
-        flash("已複製固定入口：" + url);
+        flash(t("toast.copiedEntry", { url: url }));
       }, function () {
-        flash("複製失敗，請手動複製：" + url);
+        flash(t("toast.copyFailed", { url: url }));
       });
       return;
     }
-    flash("請手動複製：" + url);
+    flash(t("toast.copyManual", { url: url }));
   }, [flash]);
 
   var flash = useCallback(function (msg) {
@@ -1018,27 +1635,27 @@ function WhiteboardApp() {
     window.setTimeout(function () { setToast(""); }, 4000);
   }, []);
 
-  // 套用遠端場景：一次 updateScene 帶齊元素與視圖，並記下簽章供 onChange 判斷回音
+  // Apply the remote scene: a single updateScene carries both the elements and the view, and the signature is recorded so onChange can detect echoes
   var applyRemoteScene = useCallback(function (api, data) {
     if (!api || !Array.isArray(data.elements)) { return; }
     var viewport = data.viewport || {};
     var elements = data.elements;
-    // 必須先經過 Excalidraw 自己的 restore。
+    // They must first go through Excalidraw's own restore.
     //
-    // updateScene() **不會** 執行元素 restore，文字元素因此缺 baseline；
-    // Excalidraw 渲染文字時 baseline 偏移為 (height - baseline)，
-    // 缺 baseline 會算出 NaN → 整段文字不繪製（方塊看起來是空的）。
-    // restoreElements() 會補齊 baseline、正規化欄位並修復綁定關係。
+    // updateScene() does **not** perform element restore, so text elements end up without a baseline;
+    // when Excalidraw renders text the baseline offset is (height - baseline),
+    // a missing baseline yields NaN → the whole text run is not drawn (the box looks empty).
+    // restoreElements() fills in the baseline, normalizes the fields and repairs the binding relationships.
     try {
       if (window.ExcalidrawLib && window.ExcalidrawLib.restoreElements) {
         elements = window.ExcalidrawLib.restoreElements(elements, null);
       }
     } catch (err) {
-      // restore 失敗時仍以原元素載入（寧可版面偏移，也不要整張白板空白）
+      // If restore fails, still load the original elements (a slightly misaligned layout is better than an entirely blank whiteboard)
     }
     remoteSceneSig.current = sceneSignature(elements);
-    // 圖片檔案也要一併帶回來：
-    // 圖片元素只存 fileId，實際內容在伺服器端檔案庫 → 沒帶回來就會變成破圖。
+    // The image files must be brought back as well:
+    // image elements only store a fileId, the real content lives in the server-side file store → not bringing them back turns them into broken images.
     var serverFiles = data.files || {};
     Object.keys(serverFiles).forEach(function (fid) {
       uploadedFileIds.current[fid] = true;
@@ -1051,8 +1668,8 @@ function WhiteboardApp() {
         zoom: { value: viewport.zoom || 1 }
       })
     });
-    // 檔案必須經 addFiles 灌進 this.files（0.17.6 的唯一寫入途徑）；
-    // updateScene 完全忽略 files 參數 → 塞 appState.files 是無效的。
+    // Files must be poured into this.files via addFiles (the only write path in 0.17.6);
+    // updateScene completely ignores the files argument → putting them in appState.files is ineffective.
     addFilesToScene(api, serverFiles);
   }, []);
 
@@ -1068,13 +1685,13 @@ function WhiteboardApp() {
       loadRetryCount.current = 0;
       setRevision(data.revision || 0);
       if (!options.keepConflict) { setConflict(null); }
-      // 保險：若 Excalidraw 未因場景套用而觸發 onChange（內容相同時可能不觸發），
-      // 逾時後仍解除載入護欄，避免使用者後續操作全部被忽略。
+      // Safety net: if Excalidraw does not fire onChange because of the scene application (it may not fire when the content is identical),
+      // the load guard is still released after the timeout, so that the user's subsequent actions are not all ignored.
       setTimeout(function () {
         var api = excalidrawAPI.current;
         var sceneEmpty = !api || api.getSceneElements().length === 0;
         if (!loadCompleted.current) {
-          // 載入尚未完成（背景分頁的 fetch 被瀏覽器節流）→ 保持護欄並重試。
+          // The load has not finished yet (the fetch in a background tab is throttled by the browser) → keep the guard and retry.
           if (loadRetryCount.current < 3) {
             loadRetryCount.current += 1;
             loadState().catch(function () {});
@@ -1082,33 +1699,33 @@ function WhiteboardApp() {
           return;
         }
         if (sceneEmpty && serverElementCount.current > 0) {
-          // 伺服器有內容但本地場景是空的 → 載入失敗。
-          // 此時絕不可解除護欄：一旦解除，空場景就會被同步回去覆蓋伺服器內容。
+          // The server has content but the local scene is empty → the load failed.
+          // At that moment the guard must never be released: once it is, the empty scene is synced back and overwrites the server content.
           loadFailedRef.current = true;
-          setStatusMsg("白板載入失敗，自動同步已暫停");
-          flash("白板載入失敗（伺服器內容未載入），自動同步已暫停；請按「重新載入」");
+          setStatusMsg(t("status.loadFailed"));
+          flash(t("toast.loadFailed"));
           return;
         }
         hydrating.current = false;
       }, 1500);
       return data;
     }).catch(function (err) {
-      // 連線失敗（伺服器重啟中、網路中斷…）：保持護欄並停用自動同步。
+      // Connection failure (server restarting, network interrupted…): keep the guard and disable automatic sync.
       loadCompleted.current = true;
       loadFailedRef.current = true;
-      setStatusMsg("白板載入失敗，自動同步已暫停");
-      flash("白板載入失敗：無法取得伺服器內容，自動同步已暫停；請按「重新載入」重試");
+      setStatusMsg(t("status.loadFailed"));
+      flash(t("toast.loadFailedNoServer"));
       throw err;
     });
   }, [applyRemoteScene, flash]);
 
-  // 初始載入由 onApiReady 觸發（Excalidraw API 就緒後才套用場景），
-  // 避免重複 fetch 與重複 updateScene。
+  // The initial load is triggered by onApiReady (the scene is applied only once the Excalidraw API is ready),
+  // avoiding duplicate fetches and duplicate updateScene calls.
   useEffect(function () {
     return function () {};
   }, []);
 
-  // SSE：board_updated / canvas_updated，含指數退避重連
+  // SSE: board_updated / canvas_updated, with exponential-backoff reconnection
   useEffect(function () {
     var closed = false;
     var attempt = 0;
@@ -1124,28 +1741,28 @@ function WhiteboardApp() {
         var payload;
         try { payload = JSON.parse(ev.data); } catch (e) { return; }
         if (payload.event === "board_updated") {
-          // 衝突狀態下絕對不能套用遠端場景：applyRemoteScene 會整份替換畫面元素，
-          // 使用者尚未送出的本機修改會被無聲清掉，且 lastKnownRevision 已被更新，
-          // 之後按「以本機內容覆蓋」會拿已被覆蓋的場景去覆蓋遠端（等於什麼都沒蓋）。
+          // In the conflict state the remote scene must never be applied: applyRemoteScene replaces the on-screen elements wholesale,
+          // the user's local changes that have not been sent yet are silently wiped, and lastKnownRevision has already been updated,
+          // so pressing "overwrite with local content" later overwrites the remote with an already-overwritten scene (equivalent to overwriting nothing).
           if (conflictRef.current) {
-            setStatusMsg("白板已被其他端更新（自動同步已暫停，本機修改已保留）");
+            setStatusMsg(t("status.conflictRemote"));
             return;
           }
-          // 使用者已選擇「以本機內容覆蓋」但覆蓋尚未送出時，
-          // SSE 若在此刻套用遠端場景會蓋掉剛擷取的本機內容。
+          // When the user has already chosen "overwrite with local content" but the overwrite has not been sent yet,
+          // if SSE applies the remote scene at that moment it will wipe out the local content just captured.
           if (forcePending.current) {
-            setStatusMsg("正在以本機內容覆蓋白板…");
+            setStatusMsg(t("status.overwriting"));
             return;
           }
           API.state().then(function (data) {
-            // 續段也要再檢查一次：若 409 是在 API.state() 往返期間發生的，
-            // 同步點的守衛擋不住，仍會套用遠端場景而清掉本機未送出修改。
+            // The continuation must check once more: if the 409 happened during the API.state() round trip,
+            // the guard at the sync point cannot stop it, and the remote scene is still applied, wiping the unsent local changes.
             if (conflictRef.current) {
-              setStatusMsg("白板已被其他端更新（自動同步已暫停，本機修改已保留）");
+              setStatusMsg(t("status.conflictRemote"));
               return;
             }
             if (forcePending.current) {
-              setStatusMsg("正在以本機內容覆蓋白板…");
+              setStatusMsg(t("status.overwriting"));
               return;
             }
             var rev = data.revision || 0;
@@ -1154,7 +1771,7 @@ function WhiteboardApp() {
             setRevision(rev);
             setBusy(false);
             setFailed(false);
-            setStatusMsg("AI 已更新白板");
+            setStatusMsg(t("status.aiUpdated"));
             applyRemoteScene(excalidrawAPI.current, data);
           });
         } else if (payload.event === "discussions_updated") {
@@ -1175,7 +1792,7 @@ function WhiteboardApp() {
           setBusy(false);
           setFailed(false);
           setCanvasReady(true);
-          setStatusMsg("成品畫布已生成");
+          setStatusMsg(t("status.canvasReady"));
           if (pendingSync.current) {
             pendingSync.current = false;
             window.open("/canvas", "_blank");
@@ -1187,7 +1804,7 @@ function WhiteboardApp() {
         if (closed) { return; }
         attempt += 1;
         var delay = Math.min(15000, 800 * Math.pow(2, Math.min(attempt, 4)));
-        setStatusMsg("連線中斷，" + Math.round(delay / 1000) + " 秒後重連");
+        setStatusMsg(t("status.disconnected", { sec: Math.round(delay / 1000) }));
         timer = window.setTimeout(connect, delay);
       };
     }
@@ -1202,12 +1819,12 @@ function WhiteboardApp() {
 
   var scheduleSync = useCallback(function (elements, appState, selected, force) {
     if (conflictRef.current && !force) { return; }
-    // 載入失敗時禁止自動同步：本地場景不可靠，送回去會覆蓋伺服器內容。
+    // When the load failed, automatic sync is forbidden: the local scene is unreliable and sending it back would overwrite the server content.
     if (loadFailedRef.current && !force) { return; }
     window.clearTimeout(syncTimer.current);
     syncTimer.current = window.setTimeout(function () {
-      // 新出現的圖片檔案要上傳（元素只有 fileId，內容要另外送）
-      // 只送「還沒上傳過且被元素引用」的檔案，避免每次同步都帶整包 base64。
+      // Newly appearing image files must be uploaded (the elements only carry a fileId, the content is sent separately)
+      // Only files that "have not been uploaded yet and are referenced by an element" are sent, so that every sync does not carry the whole base64 package.
       var filesToSend = {};
       var allFiles = sceneFiles(excalidrawAPI.current);
       (elements || []).forEach(function (el) {
@@ -1227,7 +1844,7 @@ function WhiteboardApp() {
         elements: elements,
         appState: { viewBackgroundColor: appState.viewBackgroundColor },
         files: Object.keys(filesToSend).length ? filesToSend : undefined,
-        // 跟隨模式：本機視角是被動跟隨的，送出會與被跟隨者互相覆蓋 → 略過
+        // Follow mode: the local viewport is passively following, so sending it would overwrite the followed user's viewport (and vice versa) → skip
         viewport: followIdRef.current ? undefined : {
           scrollX: appState.scrollX || 0,
           scrollY: appState.scrollY || 0,
@@ -1238,17 +1855,17 @@ function WhiteboardApp() {
         force: !!force
       }).then(function (res) {
         if (res.status === 409) {
-          // 保留本機場景（不丟失未存檔修改），暫停自動同步並讓使用者選擇處理方式
+          // Keep the local scene (without losing unsaved changes), pause automatic sync and let the user choose how to handle it
           conflictRef.current = true;
           var remoteRev = (res.body && res.body.revision) || null;
           if (remoteRev) {
-            // client 的基準版本要跟上一致，否則 UI 顯示的版本與 client 認知會不同
+            // The client's base revision must match, otherwise the version shown in the UI differs from what the client believes
             lastKnownRevision.current = remoteRev;
             setRevision(remoteRev);
           }
           setConflict({ revision: remoteRev });
-          setStatusMsg("白板內容衝突，自動同步已暫停");
-          flash("白板已被其他端更新：可重新載入，或以本機內容覆蓋");
+          setStatusMsg(t("status.contentConflict"));
+          flash(t("toast.conflictRemote"));
           return;
         }
         if (res.status < 400 && res.body && res.body.revision) {
@@ -1258,22 +1875,21 @@ function WhiteboardApp() {
             uploadedFileIds.current[fid] = true;
           });
           if (res.body.kept_missing) {
-            // 伺服器保留了「本地場景缺少、但也沒被標記刪除」的元素：
-            // 代表本地場景不完整（常見於載入失敗），提醒使用者重新載入。
+            // The server kept elements that "the local scene is missing and that are not marked as deleted":
+            // this means the local scene is incomplete (common after a load failure); prompt the user to reload.
             flash(
-              "本地場景缺少 " + res.body.kept_missing
-              + " 個元素，伺服器已保留；請重新載入以取得完整內容"
+              t("toast.keptMissing", { n: res.body.kept_missing })
             );
             loadState();
           }
           if (res.body.merged) {
-            // 元素級合併：伺服器端可能已含其他端的新元素，
-            // 本機場景已過時 → 立即重新載入權威狀態，避免下一輪整份覆蓋。
+            // Element-level merge: the server side may already contain new elements from another client,
+            // so the local scene is stale → immediately reload the authoritative state to avoid a wholesale overwrite on the next round.
             var stats = res.body.merge_stats || {};
             var added = (stats.added || []).length;
             var updated = (stats.updated || []).length;
             flash(
-              "已合併其他端的變更（新增 " + added + "、更新 " + updated + " 個元素）"
+              t("toast.merged", { added: added, updated: updated })
             );
             loadState();
           }
@@ -1289,21 +1905,21 @@ function WhiteboardApp() {
     });
     setSelectedIds(selected);
     var sig = sceneSignature(elements);
-    // 場景內容有變 → 通知小地圖重繪（內容不變時不觸發 re-render）
+    // The scene content changed → tell the minimap to redraw (no re-render when the content is unchanged)
     if (sig !== lastSceneSig.current) {
       lastSceneSig.current = sig;
       setSceneVersion(function (v) { return v + 1; });
     }
-    // 載入中：一律不同步（否則初始空場景會清空伺服器白板）。
-    // 當 onChange 的內容與剛套用的遠端場景相同時，代表套用完成，解除護欄。
+    // While loading: never sync (otherwise the initial empty scene would wipe the whiteboard on the server).
+    // When the content of onChange is identical to the remote scene just applied, the application is done — release the guard.
     if (hydrating.current) {
       if (remoteSceneSig.current && sig === remoteSceneSig.current) {
         hydrating.current = false;
       }
       return;
     }
-    // 若這次 onChange 的內容與剛套用的遠端場景完全相同，代表只是套用的回音，
-    // 不回寫（否則 AI 的場景會被前端原封覆蓋回去，形成自激迴圈）。
+    // If the content of this onChange is completely identical to the remote scene just applied, it is only an echo of the application,
+    // so do not write it back (otherwise the AI's scene would be overwritten verbatim by the frontend, forming a self-exciting loop).
     if (remoteSceneSig.current) {
       if (sig === remoteSceneSig.current) { return; }
       remoteSceneSig.current = null;
@@ -1315,18 +1931,18 @@ function WhiteboardApp() {
     var body = { prompt: text, selectedIds: selectedIds };
     setBusy(true);
     setFailed(false);
-    setStatusMsg("OpenClaw 思考與繪製中…");
+    setStatusMsg(t("status.thinking"));
     return API.ask(body).then(function (res) {
       if (res.status >= 400 || !res.body || res.body.ok === false) {
         setBusy(false);
         setFailed(true);
-        setStatusMsg("指令送出失敗");
-        flash("指令送出失敗：" + JSON.stringify(res.body || {}).slice(0, 200));
+        setStatusMsg(t("status.askFailed"));
+        flash(t("toast.askFailed", { detail: pickMsg(res.body, "error") || pickMsg(res.body, "detail") || JSON.stringify(res.body || {}).slice(0, 200) }));
       } else if (res.body.status === "queued") {
         var pos = (res.body.job && res.body.job.queue_position) || 1;
-        setStatusMsg("已排隊（第 " + pos + " 位），前一項完成後自動執行");
+        setStatusMsg(t("status.queued", { pos: pos }));
       } else {
-        setStatusMsg("已送出，等待 AI 回應…");
+        setStatusMsg(t("status.sent"));
       }
       return res;
     });
@@ -1346,7 +1962,7 @@ function WhiteboardApp() {
     setQueue(function (prev) {
       return prev.concat([{ targetIds: selectedIds.slice(), prompt: text }]);
     });
-    flash("已加入待批次處理佇列");
+    flash(t("toast.queued"));
   }, [prompt, selectedIds, flash]);
 
   var handleFlush = useCallback(function () {
@@ -1354,15 +1970,15 @@ function WhiteboardApp() {
     var batch = queue.slice();
     setQueue([]);
     setBusy(true);
-    setStatusMsg("批次送出評論中…");
+    setStatusMsg(t("status.commentSending"));
     API.comment({ comments: batch, executeNow: true }).then(function (res) {
       if (res.status >= 400) {
         setBusy(false);
         setFailed(true);
-        setStatusMsg("評論送出失敗");
-        flash("評論送出失敗");
+        setStatusMsg(t("status.commentFailed"));
+        flash(t("toast.commentFailed"));
       } else {
-        setStatusMsg("已送出 " + batch.length + " 則評論");
+        setStatusMsg(t("status.commentsSent", { n: batch.length }));
       }
     });
   }, [queue, flash]);
@@ -1370,33 +1986,33 @@ function WhiteboardApp() {
   var handleExport = useCallback(function () {
     setBusy(true);
     setFailed(false);
-    setStatusMsg("正在將白板大綱轉換為互動成品…");
+    setStatusMsg(t("status.toProduct"));
     pendingSync.current = true;
     API.exportCanvas().then(function (res) {
       if (res.status >= 400) {
         pendingSync.current = false;
         setBusy(false);
         setFailed(true);
-        setStatusMsg("成品轉換失敗");
-        flash("成品轉換失敗");
+        setStatusMsg(t("status.toProductFailed"));
+        flash(t("toast.toProductFailed"));
       }
     });
   }, [flash]);
 
   var handleAutoClassify = useCallback(function () {
-    setPrompt("請幫我把白板上所有零散的便利貼依主題分類，建立分區框並合併重複項目");
-    flash("已填入自動歸類指令，按 Ask OpenClaw 送出");
+    setPrompt(t("autoClassify.prompt"));
+    flash(t("toast.autoclassifyFilled"));
   }, [flash]);
 
   var handleReload = useCallback(function () {
     conflictRef.current = false;
     setConflict(null);
     loadState().then(function () {
-      setStatusMsg("已重新載入白板");
+      setStatusMsg(t("status.reloaded"));
     });
   }, [loadState]);
 
-  // 以本機內容覆蓋（使用者明確選擇放棄遠端版本）
+  // Overwrite with local content (the user explicitly chose to discard the remote version)
   var handleForceOverwrite = useCallback(function () {
     var api = excalidrawAPI.current;
     if (!api) { return; }
@@ -1407,20 +2023,20 @@ function WhiteboardApp() {
     });
     conflictRef.current = false;
     setConflict(null);
-    setStatusMsg("正在以本機內容覆蓋白板…");
+    setStatusMsg(t("status.overwriting"));
     forcePending.current = true;
     scheduleSync(scene, appState, selected, true);
   }, [scheduleSync]);
 
 
-  // ══════════════ Module 1：視角導航 ══════════════
+  // ══════════════ Module 1: View Navigation ══════════════
   var handleZoomFit = useCallback(function () {
     var api = excalidrawAPI.current;
     if (!api) { return; }
     var els = api.getSceneElements().filter(function (e) { return !e.isDeleted; });
-    if (!els.length) { flash("畫布是空的，沒有可縮放的內容"); return; }
+    if (!els.length) { flash(t("toast.canvasEmptyZoom")); return; }
     api.scrollToContent(els, true);
-    flash("已縮放至適合畫面");
+    flash(t("toast.zoomedFit"));
   }, [flash]);
 
   var handleZoomSelection = useCallback(function () {
@@ -1430,9 +2046,9 @@ function WhiteboardApp() {
     var sel = api.getSceneElements().filter(function (e) {
       return app.selectedElementIds && app.selectedElementIds[e.id] && !e.isDeleted;
     });
-    if (!sel.length) { flash("請先框選物件，才能縮放至選取範圍"); return; }
+    if (!sel.length) { flash(t("toast.selectFirst")); return; }
     api.scrollToContent(sel, true);
-    flash("已縮放至選取範圍");
+    flash(t("toast.zoomedSelection"));
   }, [flash]);
 
   var handleToggleGrid = useCallback(function () {
@@ -1442,7 +2058,7 @@ function WhiteboardApp() {
     var next = app.gridSize ? null : 20;
     api.updateScene({ appState: Object.assign({}, app, { gridSize: next }) });
     setGridOn(!!next);
-    flash(next ? "已開啟網格（間距 20）" : "已關閉網格");
+    flash(next ? t("toast.gridOn") : t("toast.gridOff"));
   }, [flash]);
 
   var handleToggleSnap = useCallback(function () {
@@ -1452,14 +2068,14 @@ function WhiteboardApp() {
     var next = !app.objectsSnapModeEnabled;
     api.updateScene({ appState: Object.assign({}, app, { objectsSnapModeEnabled: next }) });
     setSnapOn(next);
-    flash(next ? "已開啟吸附（對齊輔助線）" : "已關閉吸附");
+    flash(next ? t("toast.snapOn") : t("toast.snapOff"));
   }, [flash]);
 
   var handleToggleMinimap = useCallback(function () {
     setMinimapOn(function (v) { return !v; });
   }, []);
 
-  // 跳到場景座標（小地圖點擊）
+  // Jump to scene coordinates (minimap click)
   var handleMiniJump = useCallback(function (sx, sy) {
     var api = excalidrawAPI.current;
     if (!api) { return; }
@@ -1467,14 +2083,14 @@ function WhiteboardApp() {
     var zoom = app.zoom ? app.zoom.value : 1;
     api.updateScene({
       appState: Object.assign({}, app, {
-        // 讓場景點 (sx, sy) 落在畫布中心（Excalidraw 的置中公式）
+        // Center the scene point (sx, sy) in the canvas (Excalidraw's centering formula)
         scrollX: (app.width || 800) / 2 / zoom - sx,
         scrollY: (app.height || 600) / 2 / zoom - sy
       })
     });
   }, []);
 
-  // ══════════════ Module 5：範本庫 ══════════════
+  // ══════════════ Module 5: Template Library ══════════════
   var loadTemplates = useCallback(function () {
     return API.templates().then(function (res) {
       if (res && res.templates) { setTemplates(res.templates); }
@@ -1492,18 +2108,18 @@ function WhiteboardApp() {
     API.insertTemplate(tpl.id, ox, oy).then(function (res) {
       setBusy(false);
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("範本插入失敗：" + JSON.stringify(res.body || {}).slice(0, 120));
+        flash(t("toast.templateFailed", { detail: pickMsg(res.body, "error") || pickMsg(res.body, "detail") || JSON.stringify(res.body || {}).slice(0, 120) }));
         return;
       }
       var current = api.getSceneElements();
       var merged = restoreElementsSafe(current.concat(res.body.elements || []));
       api.updateScene({ elements: merged });
-      flash("已插入「" + tpl.name + "」：" + res.body.count + " 個元素");
+      flash(t("toast.templateInserted", { name: tpl.name, count: res.body.count }));
     });
   }, [flash]);
 
   var handleInsertMarkdown = useCallback(function () {
-    var md = window.prompt("貼上 Markdown（支援 # 標題、- [ ] 待辦、- 項目、程式碼區塊）", "# 標題\n\n- [ ] 待辦事項\n- [x] 已完成\n\n\u0060\u0060\u0060python\nprint(1)\n\u0060\u0060\u0060");
+    var md = window.prompt(t("prompt.markdown"), t("prompt.markdownSample"));
     if (!md) { return; }
     var api = excalidrawAPI.current;
     if (!api) { return; }
@@ -1513,17 +2129,17 @@ function WhiteboardApp() {
     var oy = (app.height || 600) / 2 / zoom - (app.scrollY || 0) - 200;
     API.insertMarkdown(md, ox, oy).then(function (res) {
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("Markdown 轉換失敗");
+        flash(t("toast.markdownFailed"));
         return;
       }
       var current = api.getSceneElements();
       var merged = restoreElementsSafe(current.concat(res.body.elements || []));
       api.updateScene({ elements: merged });
-      flash("已插入 Markdown 內容：" + res.body.count + " 個元素");
+      flash(t("toast.markdownInserted", { count: res.body.count }));
     });
   }, [flash]);
 
-  // ══════════════ Module 6：版本歷史 ══════════════
+  // ══════════════ Module 6: Version History ══════════════
   var loadSnapshots = useCallback(function () {
     return API.snapshots().then(function (res) {
       if (res && res.snapshots) { setSnapshots(res.snapshots); }
@@ -1532,37 +2148,37 @@ function WhiteboardApp() {
 
   var handleRestoreSnapshot = useCallback(function (snap) {
     confirmDialog(
-      "還原版本",
-      "將白板還原到 " + snap.name + "（" + snap.element_count + " 個元素）。目前的內容會先自動存成快照，仍可再還原回來。",
-      "還原"
+      t("confirm.restore.title"),
+      t("confirm.restore.body", { name: snap.name, count: snap.element_count }),
+      t("confirm.restore.ok")
     ).then(function (ok) {
       if (!ok) { return; }
       setBusy(true);
       API.restoreSnapshot(snap.name).then(function (res) {
         setBusy(false);
         if (res.status >= 400 || !res.body || !res.body.ok) {
-          flash("還原失敗：" + JSON.stringify(res.body || {}).slice(0, 120));
+          flash(t("toast.restoreFailed", { detail: pickMsg(res.body, "error") || pickMsg(res.body, "detail") || JSON.stringify(res.body || {}).slice(0, 120) }));
           return;
         }
         loadState().then(function () {
-          flash("已還原至 " + snap.name + "（rev " + res.body.revision + "）");
+          flash(t("toast.restored", { name: snap.name, rev: res.body.revision }));
         });
         loadSnapshots();
       });
     });
   }, [loadState, loadSnapshots, flash]);
 
-  // ══════════════ Module 6：匯出 ══════════════
+  // ══════════════ Module 6: Export ══════════════
   var handleExportPng = useCallback(function () {
     var api = excalidrawAPI.current;
     if (!api) { return; }
     var els = api.getSceneElements().filter(function (e) { return !e.isDeleted; });
-    if (!els.length) { flash("畫布是空的，沒有可匯出的內容"); return; }
+    if (!els.length) { flash(t("toast.exportEmpty")); return; }
     Promise.resolve(window.ExcalidrawLib.exportToCanvas({
       elements: els,
       appState: api.getAppState(),
-      // 圖片檔案是必要的：0.17.6 的 exportToCanvas 只認選項物件的頂層 files，
-      // 不帶就會把畫布上的圖片整個丟掉（像素級實測：不帶 = 0 像素）。
+      // The image files are required: in 0.17.6 exportToCanvas only recognizes the top-level files of the options object,
+      // without them the images on the canvas are dropped entirely (pixel-level measurement: without them = 0 pixels).
       files: sceneFiles(api),
       exportBackground: true,
       exportScale: 2,
@@ -1570,32 +2186,32 @@ function WhiteboardApp() {
     })).then(function (canvas) {
       return new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
     }).then(function (blob) {
-      if (!blob) { flash("PNG 匯出失敗"); return; }
+      if (!blob) { flash(t("toast.pngFailed")); return; }
       downloadBlob(blob, "whiteboard.png");
-      flash("已匯出 PNG");
-    }).catch(function () { flash("PNG 匯出失敗"); });
+      flash(t("toast.pngDone"));
+    }).catch(function () { flash(t("toast.pngFailed")); });
   }, [flash]);
 
   var handleExportSvg = useCallback(function () {
     var api = excalidrawAPI.current;
     if (!api) { return; }
     var els = api.getSceneElements().filter(function (e) { return !e.isDeleted; });
-    if (!els.length) { flash("畫布是空的，沒有可匯出的內容"); return; }
+    if (!els.length) { flash(t("toast.exportEmpty")); return; }
     try {
       var sceneFileMap = sceneFiles(api);
       var result = window.ExcalidrawLib.exportToSvg({
         elements: els,
         appState: api.getAppState(),
-        // 同 PNG：圖片檔案必須帶入，否則圖片會消失。
-        // 0.17.6 的 exportToSvg 可能讀「第二參數」，也可能讀「頂層鍵」→
-        // 兩種都給（多餘的鍵會被忽略），確保圖片一定進得去。
+        // Same as PNG: the image files must be included, otherwise the images disappear.
+        // In 0.17.6 exportToSvg may read the "second parameter" or the "top-level key" →
+        // provide both (the extra key is ignored) to make sure the images always get in.
         files: sceneFileMap,
         exportBackground: true
       }, sceneFileMap);
-      // exportToSvg 在不同版本回傳型別不同：
-      //   - 字串（部分版本）
-      //   - { svg: "<svg…>" } 物件
-      //   - SVG DOM 元素（0.17.x 實際行為）→ 需用 XMLSerializer 序列化
+      // exportToSvg returns a different type across versions:
+      //   - a string (some versions)
+      //   - an object { svg: "<svg…>" }
+      //   - an SVG DOM element (the actual behavior in 0.17.x) → it must be serialized with XMLSerializer
       var svgText = null;
       if (typeof result === "string") {
         svgText = result;
@@ -1604,77 +2220,77 @@ function WhiteboardApp() {
       } else if (result && result.nodeType === 1 && typeof XMLSerializer !== "undefined") {
         svgText = new XMLSerializer().serializeToString(result);
       }
-      if (!svgText) { flash("SVG 匯出失敗：不支援的輸出格式"); return; }
+      if (!svgText) { flash(t("toast.svgFailedFmt")); return; }
       downloadBlob(new Blob([svgText], { type: "image/svg+xml;charset=utf-8" }), "whiteboard.svg");
-      flash("已匯出 SVG");
+      flash(t("toast.svgDone"));
     } catch (err) {
-      flash("SVG 匯出失敗");
+      flash(t("toast.svgFailed"));
     }
   }, [flash]);
 
   var handleExportJson = useCallback(function () {
     API.exportJson().then(function (res) {
-      if (!res || !res.elements) { flash("JSON 匯出失敗"); return; }
+      if (!res || !res.elements) { flash(t("toast.jsonFailed")); return; }
       downloadBlob(
         new Blob([JSON.stringify(res, null, 2)], { type: "application/json" }),
         "whiteboard.json"
       );
-      flash("已匯出 JSON（元素 + 拓撲）");
+      flash(t("toast.jsonDone"));
     });
   }, [flash]);
 
   var handleExportMarkdown = useCallback(function () {
     API.exportMarkdown().then(function (blob) {
       downloadBlob(blob, "whiteboard-outline.md");
-      flash("已匯出 Markdown 大綱");
-    }).catch(function () { flash("Markdown 匯出失敗"); });
+      flash(t("toast.mdDone"));
+    }).catch(function () { flash(t("toast.mdFailed")); });
   }, [flash]);
 
-  // Excalidraw 原生檔（.excalidraw）匯出：檔案可直接用 Excalidraw 開啟編輯
+  // Excalidraw native file (.excalidraw) export: the file can be opened and edited directly in Excalidraw
   var handleExportExcalidraw = useCallback(function () {
     API.exportExcalidraw().then(function (res) {
       if (!res || res.status >= 400 || !res.blob) {
-        flash("原生檔匯出失敗：" + JSON.stringify((res && res.body) || {}).slice(0, 120));
+        flash(t("toast.excalidrawExportFailedDetail", { detail: pickMsg(res && res.body, "error") || pickMsg(res && res.body, "detail") || JSON.stringify((res && res.body) || {}).slice(0, 120) }));
         return;
       }
       downloadBlob(res.blob, "whiteboard.excalidraw");
-      flash("已匯出 .excalidraw（可直接用 Excalidraw 開啟）");
-    }).catch(function () { flash("原生檔匯出失敗"); });
+      flash(t("toast.excalidrawDone"));
+    }).catch(function () { flash(t("toast.excalidrawExportFailed")); });
   }, [flash]);
 
-  // Excalidraw 原生檔匯入：伺服器端合併（只新增、不覆蓋既有元素）
+  // Excalidraw native file import: merged on the server side (only additions, existing elements are never overwritten)
   var handleImportExcalidraw = useCallback(function (ev) {
     var file = ev.target.files && ev.target.files[0];
     if (!file) { return; }
-    if (file.size > 20 * 1024 * 1024) { flash("檔案超過 20 MB 上限"); ev.target.value = ""; return; }
+    if (file.size > 20 * 1024 * 1024) { flash(t("toast.fileTooLarge")); ev.target.value = ""; return; }
     var reader = new FileReader();
     reader.onload = function () {
       var parsed;
       try {
         parsed = JSON.parse(String(reader.result));
       } catch (err) {
-        flash("不是有效的 JSON 檔");
+        flash(t("toast.invalidJson"));
         return;
       }
       setBusy(true);
       API.importExcalidraw(parsed).then(function (res) {
         setBusy(false);
         if (res.status >= 400 || !res.body || !res.body.ok) {
-          flash("匯入失敗：" + ((res.body && res.body.error) || "未知錯誤"));
+          flash(t("toast.importFailed", { detail: pickMsg(res.body, "error") || t("toast.unknownError") }));
           return;
         }
-        flash("已匯入 " + res.body.imported + " 個元素（既有內容保留）");
+        flash(t("toast.excalidrawImported", { n: res.body.imported }));
         loadState();
       }).catch(function () {
         setBusy(false);
-        flash("匯入失敗：無法連線伺服器");
+        flash(t("toast.importNoServer"));
       });
     };
     reader.readAsText(file);
     ev.target.value = "";
   }, [flash, loadState]);
 
-  // ══════════════ Module 4：討論串 ══════════════
+  // ══════════════ Module 4: Discussion Threads ══════════════
   var loadDiscussions = useCallback(function () {
     return API.discussions().then(function (res) {
       if (res && res.threads) { setThreads(res.threads); }
@@ -1684,7 +2300,7 @@ function WhiteboardApp() {
   var handleCreateDiscussion = useCallback(function () {
     var title = commentTitle.trim();
     var body = commentBody.trim();
-    if (!title && !body) { flash("請先輸入評論內容"); return; }
+    if (!title && !body) { flash(t("toast.emptyComment")); return; }
     var api = excalidrawAPI.current;
     var app = api ? api.getAppState() : {};
     var zoom = app.zoom ? app.zoom.value : 1;
@@ -1696,7 +2312,7 @@ function WhiteboardApp() {
     API.createDiscussion({
       title: title,
       body: body,
-      author: "使用者",
+      author: t("user.name"),
       element_id: selectedIds[0] || null,
       x: sx,
       y: sy,
@@ -1705,20 +2321,20 @@ function WhiteboardApp() {
       timer_seconds: isNaN(timerSec) || timerSec <= 0 ? null : timerSec * 60
     }).then(function (res) {
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("新增評論失敗");
+        flash(t("toast.commentCreateFailed"));
         return;
       }
       setCommentTitle(""); setCommentBody(""); setCommentVote(""); setCommentTimer("");
       loadDiscussions();
-      flash("已新增評論並釘選在畫布上");
+      flash(t("toast.commentCreated"));
     });
   }, [commentTitle, commentBody, commentVote, commentTimer, selectedIds, loadDiscussions, flash]);
 
   var handleReply = useCallback(function (threadId) {
     var draft = (replyDraft[threadId] || "").trim();
     if (!draft) { return; }
-    API.discussionAction(threadId, "reply", { body: draft, author: "使用者" }).then(function (res) {
-      if (res.status >= 400) { flash("回覆失敗"); return; }
+    API.discussionAction(threadId, "reply", { body: draft, author: t("user.name") }).then(function (res) {
+      if (res.status >= 400) { flash(t("toast.replyFailed")); return; }
       setReplyDraft(function (prev) {
         var next = Object.assign({}, prev);
         delete next[threadId];
@@ -1731,26 +2347,26 @@ function WhiteboardApp() {
   var handleResolve = useCallback(function (thread) {
     var next = thread.status === "resolved" ? "open" : "resolved";
     API.discussionAction(thread.id, "resolve", { status: next }).then(function (res) {
-      if (res.status >= 400) { flash("更新狀態失敗"); return; }
+      if (res.status >= 400) { flash(t("toast.statusFailed")); return; }
       loadDiscussions();
     });
   }, [loadDiscussions, flash]);
 
   var handleReact = useCallback(function (thread, emoji) {
     API.discussionAction(thread.id, "react", { emoji: emoji }).then(function (res) {
-      if (res.status >= 400) { flash("表情回應失敗"); return; }
+      if (res.status >= 400) { flash(t("toast.reactFailed")); return; }
       loadDiscussions();
     });
   }, [loadDiscussions, flash]);
 
   var handleVote = useCallback(function (thread, option) {
     API.discussionAction(thread.id, "vote", { option: option }).then(function (res) {
-      if (res.status >= 400) { flash("投票失敗"); return; }
+      if (res.status >= 400) { flash(t("toast.voteFailed")); return; }
       loadDiscussions();
     });
   }, [loadDiscussions, flash]);
 
-  // ══════════════ Module 4：多人游標 presence ══════════════
+  // ══════════════ Module 4: Multi-user Cursor Presence ══════════════
   var presenceTimer = useRef(null);
   var sendPresence = useCallback(function (sceneX, sceneY) {
     if (presenceTimer.current) { return; }
@@ -1760,7 +2376,7 @@ function WhiteboardApp() {
       var app = api ? api.getAppState() : {};
       API.presence({
         client_id: clientIdRef.current,
-        name: "使用者",
+        name: t("user.name"),
         color: "#1971c2",
         x: sceneX,
         y: sceneY,
@@ -1793,14 +2409,14 @@ function WhiteboardApp() {
   }, [sendPresence]);
 
 
-  // 初次載入：範本庫、版本快照、討論串
+  // Initial load: template library, version snapshots, discussion threads
   useEffect(function () {
     loadTemplates();
     loadSnapshots();
     loadDiscussions();
   }, [loadTemplates, loadSnapshots, loadDiscussions]);
 
-  // 倒數計時：每秒重繪，讓討論串上的剩餘時間與到期狀態即時更新
+  // Countdown timer: redraw every second so the remaining time and the expiry state on the discussion threads update live
   useEffect(function () {
     var hasTimer = threads.some(function (t) { return t.timer && t.timer_remaining > 0; });
     if (!hasTimer) { return; }
@@ -1808,7 +2424,7 @@ function WhiteboardApp() {
     return function () { window.clearInterval(id); };
   }, [threads]);
 
-  // 小地圖資料：場景變動時重算包圍盒
+  // Minimap data: recompute the bounding box when the scene changes
   useEffect(function () {
     var api = excalidrawAPI.current;
     if (!api) { return; }
@@ -1816,7 +2432,7 @@ function WhiteboardApp() {
   }, [sceneVersion]);
 
 
-  // ══════════════ Module 4：跟隨模式（spotlight）══════════════
+  // ══════════════ Module 4: Follow Mode (spotlight) ══════════════
   var applyFollowViewport = useCallback(function (peer) {
     var api = excalidrawAPI.current;
     if (!api || !peer) { return; }
@@ -1840,21 +2456,21 @@ function WhiteboardApp() {
     setFollowId(next);
     if (next) {
       applyFollowViewport(peer);
-      flash("已跟隨 " + (peer.name || "使用者") + " 的視角");
+      flash(t("toast.following", { name: peer.name || t("user.name") }));
     } else {
-      flash("已停止跟隨");
+      flash(t("toast.followStopped"));
     }
   }, [applyFollowViewport, flash]);
 
-  // ══════════════ Module 3／5：網頁連結預覽卡片 ══════════════
+  // ══════════════ Module 3/5: Web Link Preview Cards ══════════════
   var handleInsertLink = useCallback(function () {
     var url = linkUrl.trim();
-    if (!url) { flash("請先貼上網址"); return; }
+    if (!url) { flash(t("toast.urlRequired")); return; }
     setBusy(true);
     API.linkCard(url).then(function (res) {
       setBusy(false);
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("無法取得預覽：" + JSON.stringify(res.body || {}).slice(0, 140));
+        flash(t("toast.previewFailed", { detail: pickMsg(res.body, "error") || pickMsg(res.body, "detail") || JSON.stringify(res.body || {}).slice(0, 140) }));
         return;
       }
       var card = res.body.card;
@@ -1915,8 +2531,8 @@ function WhiteboardApp() {
       };
 
       var newEls = [box, titleEl, descEl, urlEl];
-      // 檔案來源必須是 api.getFiles()（0.17.6 的 this.files）；
-      // app.files 在 0.17.6 不存在 → 縮圖從來沒有真的渲染出來。
+      // The file source must be api.getFiles() (this.files in 0.17.6);
+      // app.files does not exist in 0.17.6 → the thumbnail was never actually rendered.
       var files = sceneFiles(api);
       if (card.image_data_url) {
         var fileId = "img_" + Date.now();
@@ -1941,32 +2557,32 @@ function WhiteboardApp() {
         elements: merged,
         appState: Object.assign({}, app)
       });
-      // 縮圖檔案必須經 addFiles 灌進 this.files（0.17.6 唯一寫入途徑）
+      // The thumbnail file must be poured into this.files via addFiles (the only write path in 0.17.6)
       addFilesToScene(api, files);
       setLinkUrl("");
-      flash("已插入連結預覽卡片：" + (card.title || card.url));
+      flash(t("toast.linkInserted", { title: card.title || card.url }));
     });
   }, [linkUrl, flash]);
 
-  // ══════════════ Module 4：外部內容嵌入（YouTube／Figma／Vimeo）═════════════
+  // ══════════════ Module 4: External Content Embeds (YouTube/Figma/Vimeo) ══════════════
   //
-  // Excalidraw 0.17.6 原生支援 embeddable 型別：
-  // 畫布上先顯示灰色占位方塊 → 點選後出現「Click to interact」→ 點擊即渲染 iframe。
-  // 後端負責判識網址並產出符合 Excalidraw 期待的元素（link 放「原始網址」，
-  // Excalidraw 渲染時會自行轉成 embed 網址）。
+  // Excalidraw 0.17.6 natively supports the embeddable type:
+  // A grey placeholder box is shown on the canvas first → after selecting it, "Click to interact" appears → clicking it renders the iframe.
+  // The backend recognizes the URL and produces an element that matches what Excalidraw expects (the link holds the "original URL",
+  // and Excalidraw converts it into an embed URL by itself when rendering).
   var handleInsertEmbed = useCallback(function () {
     var url = embedUrl.trim();
-    if (!url) { flash("請先貼上影片或設計檔網址"); return; }
+    if (!url) { flash(t("toast.embedUrlRequired")); return; }
     setBusy(true);
     API.insertEmbed(url).then(function (res) {
       setBusy(false);
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("無法嵌入：" + ((res.body && res.body.error) || "不支援的網址"));
+        flash(t("toast.embedFailed", { detail: pickMsg(res.body, "error") || t("toast.unsupportedUrl") }));
         return;
       }
       var api = excalidrawAPI.current;
       if (!api || !res.body.elements || !res.body.elements.length) {
-        flash("嵌入元素建立失敗");
+        flash(t("toast.embedElementFailed"));
         return;
       }
       var app = api.getAppState();
@@ -1984,25 +2600,25 @@ function WhiteboardApp() {
       var merged = restoreElementsSafe(api.getSceneElements().concat(newEls));
       api.updateScene({
         elements: merged,
-        // 不要再往 appState 塞 files：0.17.6 的 updateScene 忽略它，
-        // 而 this.files 由 addFiles 管理（既有檔案不受影響）。
+        // Do not stuff files into appState any more: 0.17.6's updateScene ignores it,
+        // and this.files is managed by addFiles (existing files are unaffected).
         appState: Object.assign({}, app)
       });
       setEmbedUrl("");
-      var label = (newEls[0] && newEls[0].customData && newEls[0].customData.label) || "外部內容";
-      flash("已插入 " + label + " 嵌入（點選元素後按提示即可互動）");
+      var label = (newEls[0] && newEls[0].customData && newEls[0].customData.label) || t("embed.label");
+      flash(t("toast.embedInserted", { label: label }));
     });
   }, [embedUrl, flash]);
 
-  // ══════════════ Module 5：待辦清單 / 程式碼區塊 ══════════════
-  // Excalidraw 0.17.6 沒有原生 markdown／待辦／程式碼元素，
-  // 造型取自 Excalidraw Libraries（html-input-elements / code-essentials）。
+  // ══════════════ Module 5: Todo List / Code Block ══════════════
+  // Excalidraw 0.17.6 has no native markdown / todo / code elements,
+  // the shapes are taken from Excalidraw Libraries (html-input-elements / code-essentials).
   var handleInsertTodo = useCallback(function () {
     var items = todoText.split("\n").map(function (s) { return s.trim(); })
       .filter(function (s) { return s.length > 0; });
-    if (!items.length) { flash("請先輸入待辦事項（每行一項）"); return; }
+    if (!items.length) { flash(t("toast.todoRequired")); return; }
     var api0 = excalidrawAPI.current;
-    if (!api0) { flash("畫布尚未就緒"); return; }
+    if (!api0) { flash(t("toast.canvasNotReady")); return; }
     var c0 = canvasCenterScene(api0.getAppState());
     setBusy(true);
     API.createTodo({
@@ -2013,7 +2629,7 @@ function WhiteboardApp() {
     }).then(function (res) {
       setBusy(false);
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("無法建立待辦清單：" + ((res.body && res.body.error) || "未知錯誤"));
+        flash(t("toast.todoFailed", { detail: pickMsg(res.body, "error") || t("toast.unknownError") }));
         return;
       }
       var api = excalidrawAPI.current;
@@ -2022,14 +2638,14 @@ function WhiteboardApp() {
       var merged = restoreElementsSafe(api.getSceneElements().concat(res.body.elements));
       api.updateScene({ elements: merged, appState: Object.assign({}, app) });
       setTodoText(""); setTodoTitle("");
-      flash("已插入待辦清單（" + items.length + " 項）");
+      flash(t("toast.todoInserted", { n: items.length }));
     });
   }, [todoText, todoTitle, flash]);
 
   var handleInsertCode = useCallback(function () {
-    if (!codeText.trim()) { flash("請先貼上程式碼"); return; }
+    if (!codeText.trim()) { flash(t("toast.codeRequired")); return; }
     var api0 = excalidrawAPI.current;
-    if (!api0) { flash("畫布尚未就緒"); return; }
+    if (!api0) { flash(t("toast.canvasNotReady")); return; }
     var c0 = canvasCenterScene(api0.getAppState());
     setBusy(true);
     API.createCodeBlock({
@@ -2039,7 +2655,7 @@ function WhiteboardApp() {
     }).then(function (res) {
       setBusy(false);
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("無法建立程式碼區塊：" + ((res.body && res.body.error) || "未知錯誤"));
+        flash(t("toast.codeFailed", { detail: pickMsg(res.body, "error") || t("toast.unknownError") }));
         return;
       }
       var api = excalidrawAPI.current;
@@ -2048,23 +2664,23 @@ function WhiteboardApp() {
       var merged = restoreElementsSafe(api.getSceneElements().concat(res.body.elements));
       api.updateScene({ elements: merged, appState: Object.assign({}, app) });
       setCodeText("");
-      flash("已插入程式碼區塊");
+      flash(t("toast.codeInserted"));
     });
   }, [codeText, flash]);
 
-  // ══════════════ Module 6：多頁 PDF 匯出（依 frame 分頁）══════════════
+  // ══════════════ Module 6: Multi-page PDF Export (paginated by frame) ══════════════
   var handleExportPdf = useCallback(function () {
     var api = excalidrawAPI.current;
     if (!api) { return; }
     var els = api.getSceneElements().filter(function (e) { return !e.isDeleted; });
-    if (!els.length) { flash("畫布是空的，沒有可匯出的內容"); return; }
+    if (!els.length) { flash(t("toast.exportEmpty")); return; }
     setBusy(true);
     var SCALE = 2;
     var PADDING = 10;
     Promise.resolve(window.ExcalidrawLib.exportToCanvas({
       elements: els,
       appState: api.getAppState(),
-      // 同 PNG：沒有 files 就會把畫布上的圖片整個丟掉
+      // Same as PNG: without files the images on the canvas are dropped entirely
       files: sceneFiles(api),
       exportBackground: true,
       exportScale: SCALE,
@@ -2081,13 +2697,13 @@ function WhiteboardApp() {
         ? frames.map(function (f) {
             return { x: f.x, y: f.y, w: f.width, h: f.height, name: f.name || "frame" };
           })
-        : [{ x: minX, y: minY, w: maxX - minX, h: maxY - minY, name: "白板" }];
+        : [{ x: minX, y: minY, w: maxX - minX, h: maxY - minY, name: t("pdf.pageName") }];
       var pages = regions.map(function (r) {
         var sx = (r.x - minX + PADDING) * SCALE;
         var sy = (r.y - minY + PADDING) * SCALE;
         var sw = Math.max(1, Math.round(r.w * SCALE));
         var sh = Math.max(1, Math.round(r.h * SCALE));
-        // 裁切範圍夾在匯出畫布內
+        // The crop range is clamped inside the export canvas
         sx = Math.max(0, Math.min(sx, canvas.width - 1));
         sy = Math.max(0, Math.min(sy, canvas.height - 1));
         sw = Math.max(1, Math.min(sw, canvas.width - sx));
@@ -2101,21 +2717,21 @@ function WhiteboardApp() {
     }).then(function (res) {
       setBusy(false);
       if (!res || res.status >= 400 || !res.blob) {
-        flash("PDF 匯出失敗");
+        flash(t("toast.pdfExportFailed"));
         return;
       }
       downloadBlob(res.blob, "whiteboard.pdf");
-      flash("已匯出多頁 PDF");
+      flash(t("toast.pdfExported"));
     }).catch(function () {
       setBusy(false);
-      flash("PDF 匯出失敗");
+      flash(t("toast.pdfExportFailed"));
     });
   }, [flash]);
 
 
-  // ══════════════ Module 2：文字高亮（螢光筆）══════════════
-  // Excalidraw 0.17.6 沒有原生高lighter → 以半透明矩形疊在文字下方實作。
-  // 矩形必須插在文字「之前」（渲染順序 = 元素順序），文字才會在上層可讀。
+  // ══════════════ Module 2: Text Highlight (Highlighter) ══════════════
+  // Excalidraw 0.17.6 has no native highlighter → implemented by stacking a semi-transparent rectangle under the text.
+  // The rectangle must be inserted "before" the text (render order = element order), otherwise the text would not be readable on top.
   var handleHighlight = useCallback(function () {
     var api = excalidrawAPI.current;
     if (!api) { return; }
@@ -2124,7 +2740,7 @@ function WhiteboardApp() {
       return app.selectedElementIds && app.selectedElementIds[e.id]
         && !e.isDeleted && e.type === "text";
     });
-    if (!texts.length) { flash("請先選取要高亮的文字元素"); return; }
+    if (!texts.length) { flash(t("toast.highlightRequired")); return; }
     var stamp = Date.now();
     var hlMap = {};
     texts.forEach(function (t, i) {
@@ -2148,21 +2764,21 @@ function WhiteboardApp() {
       merged.push(e);
     });
     api.updateScene({ elements: restoreElementsSafe(merged) });
-    flash("已高亮 " + texts.length + " 段文字");
+    flash(t("toast.highlighted", { n: texts.length }));
   }, [flash]);
 
-  // ══════════════ Module 5：手繪草稿 → 標準幾何圖形 ══════════════
+  // ══════════════ Module 5: Hand-drawn Sketch → Standard Geometric Shape ══════════════
   var handleSketchToShapes = useCallback(function () {
     setBusy(true);
     API.sketchToShapes().then(function (res) {
       setBusy(false);
       if (res.status >= 400 || !res.body || !res.body.ok) {
-        flash("草稿轉換失敗");
+        flash(t("toast.sketchFailed"));
         return;
       }
       var proposals = res.body.proposals || [];
       if (!proposals.length) {
-        flash("沒有可轉換的手繪草稿（形狀不明顯的會略過）");
+        flash(t("toast.noSketch"));
         return;
       }
       var api = excalidrawAPI.current;
@@ -2172,8 +2788,8 @@ function WhiteboardApp() {
       var kept = [];
       api.getSceneElements().forEach(function (e) {
         if (removeIds.indexOf(e.id) >= 0) {
-          // 刪除必須以 isDeleted + 版本遞增表達：
-          // 單純從場景移除會被伺服器的「只存在於伺服器者保留」規則擋下，刪不掉。
+          // A deletion must be expressed with isDeleted + an incremented version:
+          // Simply removing it from the scene is blocked by the server's "keep what exists only on the server" rule, so it cannot be deleted.
           var copy = Object.assign({}, e);
           copy.isDeleted = true;
           copy.version = (e.version || 1) + 1;
@@ -2186,15 +2802,15 @@ function WhiteboardApp() {
       var merged = restoreElementsSafe(kept.concat(res.body.add_elements || []));
       api.updateScene({ elements: merged });
       var kinds = proposals.map(function (p) { return p.shape; });
-      flash("已轉換 " + proposals.length + " 個草稿：" + kinds.join("、"));
+      flash(t("toast.sketchConverted", { n: proposals.length, kinds: kinds.join(t("sep.list")) }));
     });
   }, [flash]);
 
-  // ══════════════ Module 3：PDF 匯入（多頁圖片）══════════════
+  // ══════════════ Module 3: PDF Import (multi-page images) ══════════════
   var handleImportPdf = useCallback(function (ev) {
     var file = ev.target.files && ev.target.files[0];
     if (!file) { return; }
-    if (file.size > 20 * 1024 * 1024) { flash("PDF 超過 20 MB 上限"); ev.target.value = ""; return; }
+    if (file.size > 20 * 1024 * 1024) { flash(t("toast.pdfTooLarge")); ev.target.value = ""; return; }
     var reader = new FileReader();
     reader.onload = function () {
       var base64 = String(reader.result).split(",")[1];
@@ -2202,13 +2818,13 @@ function WhiteboardApp() {
       API.importPdf(base64, 120).then(function (res) {
         setBusy(false);
         if (res.status >= 400 || !res.body || !res.body.ok) {
-          flash("PDF 匯入失敗：" + JSON.stringify(res.body || {}).slice(0, 140));
+          flash(t("toast.pdfImportFailed", { detail: pickMsg(res.body, "error") || pickMsg(res.body, "detail") || JSON.stringify(res.body || {}).slice(0, 140) }));
           return;
         }
         var api = excalidrawAPI.current;
         if (!api) { return; }
         var app = api.getAppState();
-        // 檔案來源必須是 api.getFiles()（0.17.6 的 this.files）
+        // The file source must be api.getFiles() (this.files in 0.17.6)
         var files = sceneFiles(api);
         var zoom = app.zoom ? app.zoom.value : 1;
         var ox = (app.width || 800) / 2 / zoom - (app.scrollX || 0) - 220;
@@ -2239,10 +2855,10 @@ function WhiteboardApp() {
           elements: merged,
           appState: Object.assign({}, app)
         });
-        // 圖片檔案必須經 addFiles 灌進 this.files（0.17.6 唯一寫入途徑）。
-        // 先 updateScene 再 addFiles：順序反了，渲染快取不會重建。
+        // The image files must be poured into this.files via addFiles (the only write path in 0.17.6).
+        // updateScene first, then addFiles: if the order is reversed, the render cache is not rebuilt.
         addFilesToScene(api, files);
-        flash("已匯入 PDF：" + newEls.length + " 頁");
+        flash(t("toast.pdfImported", { n: newEls.length }));
       });
     };
     reader.readAsDataURL(file);
@@ -2251,107 +2867,106 @@ function WhiteboardApp() {
 
   var onApiReady = useCallback(function (api) {
     excalidrawAPI.current = api;
-    // 除錯用：讓瀏覽器主控台（與自動化檢查）可以查詢實際場景
+    // For debugging: lets the browser console (and automated checks) query the actual scene
     try { window.__wbExcalidraw = api; } catch (err) { /* ignore */ }
     setApiReady(true);
-    // 開關初始狀態必須讀取 Excalidraw 實際狀態，
-    // 否則 UI 顯示的「網格：開／吸附：開」可能與實際不符。
+    // The initial state of the toggles must be read from Excalidraw's actual state,
+    // otherwise the "grid: on / snap: on" shown in the UI may not match reality.
     var initialApp = api.getAppState();
     setGridOn(!!initialApp.gridSize);
     setSnapOn(!!initialApp.objectsSnapModeEnabled);
     loadState();
   }, [loadState]);
 
-  var moreMenu = h("ul", { id: "more-menu", popover: "auto", "aria-label": "更多操作" },
+  var moreMenu = h("ul", { id: "more-menu", popover: "auto", "aria-label": t("topbar.moreAria") },
     h("li", null, h("button", { type: "button", onClick: function () {
       document.getElementById("more-menu").hidePopover();
       handleAutoClassify();
-    } }, "自動歸類便利貼")),
+    } }, t("more.autoClassify"))),
     h("li", null, h("button", { type: "button", onClick: function () {
       document.getElementById("more-menu").hidePopover();
       handleExport();
-    } }, "一鍵轉成品")),
+    } }, t("btn.oneClickProduct"))),
     h("li", null, h("button", { type: "button", onClick: function () {
       document.getElementById("more-menu").hidePopover();
       window.open("/canvas", "_blank");
-    } }, "開啟成品預覽"))
+    } }, t("more.openPreview")))
   );
 
 
-  // 右側功能面板（Module 1／4／5／6）
+  // Right-side feature panels (Module 1/4/5/6)
   var dockPanel = (function () {
     if (dockTab === "view") {
       return h("div", null,
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "視角導航"),
+          h("h3", { className: "dock-title" }, t("dock.view.title")),
           h("div", { className: "dock-row" },
-            h("button", { type: "button", className: "btn", onClick: handleZoomFit }, "縮放至適合畫面"),
-            h("button", { type: "button", className: "btn", onClick: handleZoomSelection }, "縮放至選取範圍")),
-          h("p", { className: "dock-note" }, "縮放範圍 10%–400%；空白鍵拖曳平移；滾輪縮放。")),
+            h("button", { type: "button", className: "btn", onClick: handleZoomFit }, t("btn.zoomFit")),
+            h("button", { type: "button", className: "btn", onClick: handleZoomSelection }, t("btn.zoomSelection"))),
+          h("p", { className: "dock-note" }, t("dock.view.note"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "輔助"),
+          h("h3", { className: "dock-title" }, t("dock.assist.title")),
           h("div", { className: "dock-row" },
             h("button", {
               type: "button", className: "btn" + (gridOn ? " primary" : ""),
               onClick: handleToggleGrid, "aria-pressed": gridOn ? "true" : "false"
-            }, gridOn ? "網格：開" : "網格：關"),
+            }, gridOn ? t("dock.grid.on") : t("dock.grid.off")),
             h("button", {
               type: "button", className: "btn" + (snapOn ? " primary" : ""),
               onClick: handleToggleSnap, "aria-pressed": snapOn ? "true" : "false"
-            }, snapOn ? "吸附：開" : "吸附：關"),
+            }, snapOn ? t("dock.snap.on") : t("dock.snap.off")),
             h("button", {
               type: "button", className: "btn" + (minimapOn ? " primary" : ""),
               onClick: handleToggleMinimap, "aria-pressed": minimapOn ? "true" : "false"
-            }, minimapOn ? "小地圖：開" : "小地圖：關")),
-          h("p", { className: "dock-note" }, "「吸附」對應 Excalidraw 的對齊輔助線（拖曳時自動貼齊其他物件）。")),
+            }, minimapOn ? t("dock.minimap.on") : t("dock.minimap.off"))),
+          h("p", { className: "dock-note" }, t("dock.assist.note"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "協作"),
+          h("h3", { className: "dock-title" }, t("dock.collab.title")),
           h("p", { className: "dock-note" },
-            "在線協作者：" + presences.length + " 人（含自己）。游標會即時顯示在畫布上。")),
+            t("dock.collab.note", { n: presences.length }))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "固定入口"),
+          h("h3", { className: "dock-title" }, t("dock.entries.title")),
           h("p", { className: "dock-note" },
-            "以下為固定網址（port 固定 18790，不隨 Gateway 重啟改變）。Control UI 的「入口」頁另有隨機 listen port，會變動。"),
+            t("dock.entries.note")),
           h("div", { className: "dock-row" },
-            FIXED_ENTRIES.map(function (entry) {
+            fixedEntries().map(function (entry) {
               return h("button", {
                 key: entry.label,
                 type: "button",
                 className: "btn",
-                title: "複製 " + entry.url,
+                title: t("dock.entries.copyTitle", { url: entry.url }),
                 onClick: function () { handleCopyEntry(entry.url); }
-              }, entry.label + "：複製網址");
+              }, t("dock.entries.copyLabel", { label: entry.label }));
             })),
           h("p", { className: "dock-note" },
-            FIXED_ENTRIES.map(function (e) { return e.url; }).join("　"))),
+            fixedEntries().map(function (e) { return e.url; }).join("　"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "Control UI 入口（現行）"),
+          h("h3", { className: "dock-title" }, t("dock.portal.title")),
           h("p", { className: "dock-note" },
-            "Control UI「入口」頁用的 Portal 網址，其 hostname／port／token 每次 Gateway 重啟都會變，"
-            + "由自癒服務自動重開並更新下方的現行網址。若顯示「尚未取得」，按右鍵重新整理或等待一分鐘。"),
+            t("dock.portal.note")),
           portalUrl
             ? h("div", null,
                 h("div", { className: "dock-row" },
                   h("button", {
                     type: "button", className: "btn",
-                    title: "複製 " + portalUrl.url,
+                    title: t("dock.entries.copyTitle", { url: portalUrl.url }),
                     onClick: function () { handleCopyEntry(portalUrl.url); }
-                  }, "複製現行入口網址"),
+                  }, t("dock.portal.copy")),
                   h("button", {
                     type: "button", className: "btn",
                     onClick: function () { loadPortalUrl(); }
-                  }, "重新取得")),
+                  }, t("dock.portal.refresh"))),
                 h("p", { className: "dock-note" }, portalUrl.url),
                 portalUrl.updatedAt
-                  ? h("p", { className: "dock-note" }, "更新時間：" + portalUrl.updatedAt)
+                  ? h("p", { className: "dock-note" }, t("dock.portal.updatedAt", { time: portalUrl.updatedAt }))
                   : null)
-            : h("p", { className: "dock-note" }, "尚未取得現行入口網址。"))
+            : h("p", { className: "dock-note" }, t("dock.portal.missing")))
       );
     }
     if (dockTab === "templates") {
       return h("div", null,
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "範本庫"),
+          h("h3", { className: "dock-title" }, t("dock.templates.title")),
           h("div", { className: "tpl-grid" },
             templates.map(function (tpl) {
               return h("button", {
@@ -2362,87 +2977,86 @@ function WhiteboardApp() {
                 h("span", { className: "tpl-name" }, tpl.name),
                 h("span", { className: "tpl-desc" }, tpl.desc));
             })),
-          h("p", { className: "dock-note" }, "點擊範本會插入到畫布中央，可再自由編輯。")),
+          h("p", { className: "dock-note" }, t("dock.templates.note"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "網頁連結預覽"),
+          h("h3", { className: "dock-title" }, t("dock.link.title")),
           h("input", {
             className: "dock-input", type: "url", value: linkUrl,
-            placeholder: "https://example.com/文章",
-            "aria-label": "要轉成預覽卡片的網址",
+            placeholder: t("dock.link.placeholder"),
+            "aria-label": t("dock.link.aria"),
             onChange: function (e) { setLinkUrl(e.target.value); }
           }),
           h("div", { className: "dock-row", style: { marginTop: ".4rem" } },
-            h("button", { type: "button", className: "btn primary", onClick: handleInsertLink }, "插入預覽卡片")),
-          h("p", { className: "dock-note" }, "抓取標題、摘要與縮圖；僅允許公開網址（內部位址會被拒絕）。")),
+            h("button", { type: "button", className: "btn primary", onClick: handleInsertLink }, t("btn.insertPreview"))),
+          h("p", { className: "dock-note" }, t("dock.link.note"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "Markdown 轉圖"),
+          h("h3", { className: "dock-title" }, t("dock.markdown.title")),
           h("div", { className: "dock-row" },
-            h("button", { type: "button", className: "btn", onClick: handleInsertMarkdown }, "貼上 Markdown")),
-          h("p", { className: "dock-note" }, "支援 # 標題、- [ ] 待辦清單、- 項目與程式碼區塊。"))
+            h("button", { type: "button", className: "btn", onClick: handleInsertMarkdown }, t("btn.pasteMarkdown"))),
+          h("p", { className: "dock-note" }, t("dock.markdown.note")))
       );
     }
     if (dockTab === "history") {
       return h("div", null,
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "版本歷史"),
+          h("h3", { className: "dock-title" }, t("dock.history.title")),
           h("div", { className: "dock-row" },
-            h("button", { type: "button", className: "btn", onClick: loadSnapshots }, "重新整理")),
+            h("button", { type: "button", className: "btn", onClick: loadSnapshots }, t("btn.refresh"))),
           snapshots.length === 0
-            ? h("p", { className: "dock-note" }, "尚無快照。每次 AI 改板與強制覆蓋都會自動建立。")
+            ? h("p", { className: "dock-note" }, t("dock.history.empty"))
             : snapshots.map(function (snap) {
                 var d = new Date(snap.mtime * 1000);
                 return h("div", { key: snap.name, className: "snap-item" },
                   h("div", { className: "snap-meta" },
                     h("div", { className: "snap-name" }, snap.name.replace("board_", "").replace(".json", "")),
                     h("div", { className: "snap-sub" },
-                      "rev " + snap.revision + "・" + snap.element_count + " 個元素・"
-                      + d.toLocaleString("zh-TW", { hour12: false }))),
+                      t("dock.history.item", { rev: snap.revision, n: snap.element_count, time: d.toLocaleString(langState === "en" ? "en-US" : "zh-TW", { hour12: false }) }))),
                   h("button", {
                     type: "button", className: "btn", onClick: function () { handleRestoreSnapshot(snap); }
-                  }, "還原"));
+                  }, t("btn.restore")));
               }),
-          h("p", { className: "dock-note" }, "還原前會先保存現況，仍可再還原回來。"))
+          h("p", { className: "dock-note" }, t("dock.history.note")))
       );
     }
     if (dockTab === "export") {
       return h("div", null,
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "圖像"),
+          h("h3", { className: "dock-title" }, t("dock.export.imageTitle")),
           h("div", { className: "dock-row" },
             h("button", { type: "button", className: "btn", onClick: handleExportPng }, "PNG"),
             h("button", { type: "button", className: "btn", onClick: handleExportSvg }, "SVG"),
-            h("button", { type: "button", className: "btn primary", onClick: handleExportPdf }, "多頁 PDF")),
-          h("p", { className: "dock-note" }, "PDF 會以每個 Frame 為一頁分頁；沒有 Frame 時輸出單頁。")),
+            h("button", { type: "button", className: "btn primary", onClick: handleExportPdf }, t("btn.multiPdf"))),
+          h("p", { className: "dock-note" }, t("dock.export.pdfNote"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "Excalidraw 原生檔"),
+          h("h3", { className: "dock-title" }, t("dock.excalidraw.title")),
           h("div", { className: "dock-row" },
-            h("button", { type: "button", className: "btn primary", onClick: handleExportExcalidraw }, "匯出 .excalidraw")),
-          h("label", { className: "dock-label", htmlFor: "wb-import-excalidraw", style: { marginTop: ".4rem" } }, "匯入 .excalidraw 檔案"),
+            h("button", { type: "button", className: "btn primary", onClick: handleExportExcalidraw }, t("btn.exportExcalidraw"))),
+          h("label", { className: "dock-label", htmlFor: "wb-import-excalidraw", style: { marginTop: ".4rem" } }, t("label.importExcalidraw")),
           h("input", {
             id: "wb-import-excalidraw", className: "dock-input", type: "file",
             accept: ".excalidraw,application/json",
             onChange: handleImportExcalidraw
           }),
-          h("p", { className: "dock-note" }, "匯出的檔案可直接用 Excalidraw 開啟編輯；匯入只新增內容，既有元素不會被覆蓋（匯入元素會平移到畫布右側）。")),
+          h("p", { className: "dock-note" }, t("dock.excalidraw.note"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "結構化"),
+          h("h3", { className: "dock-title" }, t("dock.structured.title")),
           h("div", { className: "dock-row" },
             h("button", { type: "button", className: "btn", onClick: handleExportJson }, "JSON"),
             h("button", { type: "button", className: "btn", onClick: handleExportMarkdown }, "Markdown")),
-          h("p", { className: "dock-note" }, "JSON 包含完整元素與語意拓撲；Markdown 為分區與流程大綱。")),
+          h("p", { className: "dock-note" }, t("dock.structured.note"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "外部任務系統"),
+          h("h3", { className: "dock-title" }, t("dock.external.title")),
           h("div", { className: "dock-row" },
             h("button", {
               type: "button", className: "btn",
               onClick: function () {
                 API.exportExternal("jira").then(function (res) {
-                  if (!res || !res.payload) { flash("Jira payload 產生失敗"); return; }
+                  if (!res || !res.payload) { flash(t("toast.jiraFailed")); return; }
                   downloadBlob(
                     new Blob([JSON.stringify(res.payload, null, 2)], { type: "application/json" }),
                     "jira-issue.json"
                   );
-                  flash("已產生 Jira 建立議題 payload");
+                  flash(t("toast.jiraDone"));
                 });
               }
             }, "Jira payload"),
@@ -2450,60 +3064,60 @@ function WhiteboardApp() {
               type: "button", className: "btn",
               onClick: function () {
                 API.exportExternal("redmine").then(function (res) {
-                  if (!res || !res.payload) { flash("Redmine payload 產生失敗"); return; }
+                  if (!res || !res.payload) { flash(t("toast.redmineFailed")); return; }
                   downloadBlob(
                     new Blob([JSON.stringify(res.payload, null, 2)], { type: "application/json" }),
                     "redmine-issue.json"
                   );
-                  flash("已產生 Redmine 建立議題 payload");
+                  flash(t("toast.redmineDone"));
                 });
               }
             }, "Redmine payload")),
-          h("p", { className: "dock-note" }, "產生建立議題用的 payload（不主動送出）；Redmine／Jira 的 webhook 可反向呼叫 /api/board/webhook/external 建立白板評論。")),
+          h("p", { className: "dock-note" }, t("dock.external.note"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "成品"),
+          h("h3", { className: "dock-title" }, t("dock.product.title")),
           h("div", { className: "dock-row" },
-            h("button", { type: "button", className: "btn primary", onClick: handleExport }, "一鍵轉成品"),
+            h("button", { type: "button", className: "btn primary", onClick: handleExport }, t("btn.oneClickProduct")),
             h("button", {
               type: "button", className: "btn",
               onClick: function () { window.open("/canvas", "_blank"); }
-            }, "開啟預覽")))
+            }, t("btn.openPreview"))))
       );
     }
     if (dockTab === "tools") {
       return h("div", null,
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "文字高亮"),
+          h("h3", { className: "dock-title" }, t("dock.tools.highlightTitle")),
           h("div", { className: "dock-row" },
-            h("button", { type: "button", className: "btn primary", onClick: handleHighlight }, "高亮選取文字")),
-          h("p", { className: "dock-note" }, "選取文字元素後按鈕，即在半透明黃色底上標示（Excalidraw 0.17.6 無原生高lighter）。")),
+            h("button", { type: "button", className: "btn primary", onClick: handleHighlight }, t("btn.highlight"))),
+          h("p", { className: "dock-note" }, t("dock.tools.highlightNote"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "草稿轉標準圖形"),
+          h("h3", { className: "dock-title" }, t("dock.tools.sketchTitle")),
           h("div", { className: "dock-row" },
-            h("button", { type: "button", className: "btn", onClick: handleSketchToShapes }, "手繪 → 矩形／橢圓／菱形")),
-          h("p", { className: "dock-note" }, "自動判定手繪最接近的幾何圖形；形狀不明顯的會略過，轉換後仍可用復原。")),
+            h("button", { type: "button", className: "btn", onClick: handleSketchToShapes }, t("btn.sketchToShapes"))),
+          h("p", { className: "dock-note" }, t("dock.tools.sketchNote"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "待辦清單"),
-          h("label", { className: "dock-label", htmlFor: "wb-todo-title" }, "標題（可留白）"),
+          h("h3", { className: "dock-title" }, t("dock.tools.todoTitle")),
+          h("label", { className: "dock-label", htmlFor: "wb-todo-title" }, t("label.todoTitle")),
           h("input", {
             id: "wb-todo-title", className: "dock-input", type: "text",
             value: todoTitle,
-            placeholder: "今日待辦",
+            placeholder: t("placeholder.todoTitle"),
             onChange: function (e) { setTodoTitle(e.target.value); }
           }),
-          h("label", { className: "dock-label", htmlFor: "wb-todo-items" }, "項目（每行一項）"),
+          h("label", { className: "dock-label", htmlFor: "wb-todo-items" }, t("label.todoItems")),
           h("textarea", {
             id: "wb-todo-items", className: "dock-input", rows: 4,
             value: todoText,
-            placeholder: "買牛奶\n寫報告\n寄信",
+            placeholder: t("placeholder.todoItems"),
             onChange: function (e) { setTodoText(e.target.value); }
           }),
           h("div", { className: "dock-row", style: { marginTop: ".4rem" } },
-            h("button", { type: "button", className: "btn primary", onClick: handleInsertTodo }, "插入待辦清單")),
-          h("p", { className: "dock-note" }, "勾選框造型取自 Excalidraw Libraries 的 html-input-elements；Excalidraw 原生沒有待辦元素。")),
+            h("button", { type: "button", className: "btn primary", onClick: handleInsertTodo }, t("btn.insertTodo"))),
+          h("p", { className: "dock-note" }, t("dock.tools.todoNote"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "程式碼區塊"),
-          h("label", { className: "dock-label", htmlFor: "wb-code-text" }, "程式碼"),
+          h("h3", { className: "dock-title" }, t("dock.tools.codeTitle")),
+          h("label", { className: "dock-label", htmlFor: "wb-code-text" }, t("label.code")),
           h("textarea", {
             id: "wb-code-text", className: "dock-input", rows: 5,
             value: codeText,
@@ -2511,11 +3125,11 @@ function WhiteboardApp() {
             onChange: function (e) { setCodeText(e.target.value); }
           }),
           h("div", { className: "dock-row", style: { marginTop: ".4rem" } },
-            h("button", { type: "button", className: "btn primary", onClick: handleInsertCode }, "插入程式碼區塊")),
-          h("p", { className: "dock-note" }, "使用 Cascadia 等寬字體；外框取自 Libraries 的 code-essentials；程式碼不自動換行以保留縮排。")),
+            h("button", { type: "button", className: "btn primary", onClick: handleInsertCode }, t("btn.insertCode"))),
+          h("p", { className: "dock-note" }, t("dock.tools.codeNote"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "外部內容嵌入"),
-          h("label", { className: "dock-label", htmlFor: "wb-embed-url" }, "影片／設計檔網址"),
+          h("h3", { className: "dock-title" }, t("dock.tools.embedTitle")),
+          h("label", { className: "dock-label", htmlFor: "wb-embed-url" }, t("label.embedUrl")),
           h("input", {
             id: "wb-embed-url", className: "dock-input", type: "url",
             value: embedUrl,
@@ -2523,152 +3137,152 @@ function WhiteboardApp() {
             onChange: function (e) { setEmbedUrl(e.target.value); }
           }),
           h("div", { className: "dock-row", style: { marginTop: ".4rem" } },
-            h("button", { type: "button", className: "btn primary", onClick: handleInsertEmbed }, "嵌入到畫布")),
-          h("p", { className: "dock-note" }, "支援 YouTube、Figma、Vimeo。插入後點選灰色方塊，出現「Click to interact」提示後點擊即可在畫布內操作。")),
+            h("button", { type: "button", className: "btn primary", onClick: handleInsertEmbed }, t("btn.embed"))),
+          h("p", { className: "dock-note" }, t("dock.tools.embedNote"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "Excalidraw 原生檔匯入"),
+          h("h3", { className: "dock-title" }, t("dock.tools.excalidrawImportTitle")),
           h("button", {
             type: "button", className: "btn primary",
             onClick: function () {
               var el = document.getElementById("wb-import-excalidraw");
               if (el) { el.click(); }
-              else { flash("請切到「匯出」分頁選擇檔案"); }
+              else { flash(t("toast.switchExportTab")); }
             }
-          }, "選擇 .excalidraw 檔案"),
-          h("p", { className: "dock-note" }, "匯入既有 Excalidraw 圖檔；只新增不覆蓋，圖片檔案會一併保留。")),
+          }, t("btn.chooseExcalidraw")),
+          h("p", { className: "dock-note" }, t("dock.tools.excalidrawImportNote"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, "PDF 匯入（多頁圖片）"),
+          h("h3", { className: "dock-title" }, t("dock.tools.pdfImportTitle")),
           h("input", {
             className: "dock-input", type: "file", accept: "application/pdf,.pdf",
-            "aria-label": "選擇要匯入的 PDF",
+            "aria-label": t("aria.pdfImport"),
             onChange: handleImportPdf
           }),
-          h("p", { className: "dock-note" }, "逐頁轉成圖片並排入畫布；上限 20 MB、30 頁。"))
+          h("p", { className: "dock-note" }, t("dock.tools.pdfImportNote")))
       );
     }
     // comments
     return h("div", null,
       h("div", { className: "dock-section" },
-        h("h3", { className: "dock-title" }, "新增評論"),
-        h("label", { className: "dock-label", htmlFor: "wb-cmt-title" }, "主旨"),
+        h("h3", { className: "dock-title" }, t("dock.comments.newTitle")),
+        h("label", { className: "dock-label", htmlFor: "wb-cmt-title" }, t("label.cmtTitle")),
         h("input", {
           id: "wb-cmt-title", className: "dock-input", type: "text",
           value: commentTitle,
-          placeholder: "例：這個數字要更新",
+          placeholder: t("placeholder.cmtTitle"),
           onChange: function (e) { setCommentTitle(e.target.value); }
         }),
-        h("label", { className: "dock-label", htmlFor: "wb-cmt-body", style: { marginTop: ".35rem" } }, "內容（可用 @提及）"),
+        h("label", { className: "dock-label", htmlFor: "wb-cmt-body", style: { marginTop: ".35rem" } }, t("label.cmtBody")),
         h("textarea", {
           id: "wb-cmt-body", className: "dock-input dock-textarea",
           value: commentBody,
-          placeholder: "請 @OpenClaw 檢查這段數字",
+          placeholder: t("placeholder.cmtBody"),
           onChange: function (e) { setCommentBody(e.target.value); }
         }),
-        h("label", { className: "dock-label", htmlFor: "wb-cmt-vote", style: { marginTop: ".35rem" } }, "投票選項（選填，逗號分隔）"),
+        h("label", { className: "dock-label", htmlFor: "wb-cmt-vote", style: { marginTop: ".35rem" } }, t("label.cmtVote")),
         h("input", {
           id: "wb-cmt-vote", className: "dock-input", type: "text",
-          value: commentVote, placeholder: "方案 A, 方案 B",
+          value: commentVote, placeholder: t("placeholder.cmtVote"),
           onChange: function (e) { setCommentVote(e.target.value); }
         }),
-        h("label", { className: "dock-label", htmlFor: "wb-cmt-timer", style: { marginTop: ".35rem" } }, "倒數分鐘（選填）"),
+        h("label", { className: "dock-label", htmlFor: "wb-cmt-timer", style: { marginTop: ".35rem" } }, t("label.cmtTimer")),
         h("input", {
           id: "wb-cmt-timer", className: "dock-input", type: "number", min: "1",
           value: commentTimer, placeholder: "5",
           onChange: function (e) { setCommentTimer(e.target.value); }
         }),
         h("div", { className: "dock-row", style: { marginTop: ".5rem" } },
-          h("button", { type: "button", className: "btn primary", onClick: handleCreateDiscussion }, "建立並釘選"))),
+          h("button", { type: "button", className: "btn primary", onClick: handleCreateDiscussion }, t("btn.createPin")))),
       h("div", { className: "dock-section" },
-        h("h3", { className: "dock-title" }, "討論串（" + threads.length + "）"),
+        h("h3", { className: "dock-title" }, t("dock.comments.listTitle", { n: threads.length })),
         threads.length === 0
-          ? h("p", { className: "dock-note" }, "尚無評論。建立後會在畫布上出現編號釘選。")
-          : threads.map(function (t, i) {
-              var remaining = t.timer
-                ? Math.max(0, Math.round(t.timer.ends_at - Date.now() / 1000))
+          ? h("p", { className: "dock-note" }, t("dock.comments.empty"))
+          : threads.map(function (th, i) {
+              var remaining = th.timer
+                ? Math.max(0, Math.round(th.timer.ends_at - Date.now() / 1000))
                 : null;
               var mm = remaining === null ? "" : String(Math.floor(remaining / 60));
               var ss = remaining === null ? "" : String(remaining % 60);
               return h("div", {
-                key: t.id,
-                className: "thread" + (t.status === "resolved" ? " resolved" : "")
+                key: th.id,
+                className: "thread" + (th.status === "resolved" ? " resolved" : "")
               },
                 h("div", { className: "thread-head" },
                   h("span", { className: "chip-mini" }, "#" + (i + 1)),
-                  h("span", { className: "thread-title" }, t.title || "（無主旨）"),
+                  h("span", { className: "thread-title" }, th.title || t("thread.noTitle")),
                   remaining !== null
                     ? h("span", { className: "timer-pill" }, "⏱ " + mm + ":" + ss)
                     : null),
-                t.body ? h("p", { className: "thread-body" }, t.body) : null,
-                (t.mentions || []).length
+                th.body ? h("p", { className: "thread-body" }, th.body) : null,
+                (th.mentions || []).length
                   ? h("div", { className: "dock-row" },
-                      t.mentions.map(function (m, j) {
+                      th.mentions.map(function (m, j) {
                         return h("span", { key: j, className: "chip-mini" }, "@" + m);
                       }))
                   : null,
                 h("div", { className: "reactions" },
                   ["👍", "👎", "🎯", "❗", "🚀"].map(function (emo) {
-                    var count = (t.reactions || {})[emo] || 0;
+                    var count = (th.reactions || {})[emo] || 0;
                     return h("button", {
                       key: emo, type: "button",
                       className: "react-btn" + (count > 0 ? " on" : ""),
-                      onClick: function () { handleReact(t, emo); }
+                      onClick: function () { handleReact(th, emo); }
                     }, emo + (count > 0 ? " " + count : ""));
                   })),
-                t.vote
+                th.vote
                   ? h("div", null,
-                      h("div", { className: "thread-meta" }, "投票：" + t.vote.question),
+                      h("div", { className: "thread-meta" }, t("thread.vote", { q: th.vote.question })),
                       h("div", { className: "vote-row" },
-                        t.vote.options.map(function (opt) {
-                          var c = (t.vote.counts || {})[opt] || 0;
+                        th.vote.options.map(function (opt) {
+                          var c = (th.vote.counts || {})[opt] || 0;
                           return h("button", {
                             key: opt, type: "button", className: "vote-btn",
-                            onClick: function () { handleVote(t, opt); }
-                          }, opt + "（" + c + "）");
+                            onClick: function () { handleVote(th, opt); }
+                          }, opt + t("vote.count", { c: c }));
                         })))
                   : null,
-                (t.replies || []).length
+                (th.replies || []).length
                   ? h("div", { className: "thread-replies" },
-                      t.replies.map(function (r) {
+                      th.replies.map(function (r) {
                         return h("div", { key: r.id, className: "thread-reply" },
-                          h("strong", null, r.author + "："), r.body);
+                          h("strong", null, r.author + t("punct.author")), r.body);
                       }))
                   : null,
                 h("div", { className: "dock-row", style: { marginTop: ".35rem" } },
                   h("input", {
                     className: "dock-input", type: "text",
-                    value: replyDraft[t.id] || "",
-                    placeholder: "回覆…",
-                    "aria-label": "回覆此討論串",
+                    value: replyDraft[th.id] || "",
+                    placeholder: t("placeholder.reply"),
+                    "aria-label": t("aria.reply"),
                     onChange: function (e) {
                       var val = e.target.value;
                       setReplyDraft(function (prev) {
                         var next = Object.assign({}, prev);
-                        next[t.id] = val;
+                        next[th.id] = val;
                         return next;
                       });
                     },
                     onKeyDown: function (e) {
-                      if (e.key === "Enter") { e.preventDefault(); handleReply(t.id); }
+                      if (e.key === "Enter") { e.preventDefault(); handleReply(th.id); }
                     }
                   }),
-                  h("button", { type: "button", className: "btn", onClick: function () { handleReply(t.id); } }, "送出")),
+                  h("button", { type: "button", className: "btn", onClick: function () { handleReply(th.id); } }, t("btn.send"))),
                 h("div", { className: "dock-row", style: { marginTop: ".25rem" } },
                   h("button", {
-                    type: "button", className: "btn" + (t.status === "resolved" ? "" : " primary"),
-                    onClick: function () { handleResolve(t); }
-                  }, t.status === "resolved" ? "重新開啟" : "標記已解決"))
+                    type: "button", className: "btn" + (th.status === "resolved" ? "" : " primary"),
+                    onClick: function () { handleResolve(th); }
+                  }, th.status === "resolved" ? t("thread.reopen") : t("thread.resolve")))
               );
             }))
     );
   })();
 
   var dockTabs = [
-    { id: "view", label: "視角" },
-    { id: "templates", label: "範本" },
-    { id: "history", label: "歷史" },
-    { id: "export", label: "匯出" },
-    { id: "tools", label: "工具" },
-    { id: "comments", label: "評論" }
+    { id: "view", label: t("tab.view") },
+    { id: "templates", label: t("tab.templates") },
+    { id: "history", label: t("tab.history") },
+    { id: "export", label: t("tab.export") },
+    { id: "tools", label: t("tab.tools") },
+    { id: "comments", label: t("tab.comments") }
   ];
 
   return h("div", { className: "app" + (dockOpen ? " dock-open" : "") },
@@ -2678,37 +3292,46 @@ function WhiteboardApp() {
         h("span", { className: "status-text", role: "status", "aria-live": "polite" }, statusMsg)
       ),
       h("span", { className: "spacer" }),
-      h("span", { className: "chip", title: "白板版本號" }, "rev " + revision),
-      h("button", { type: "button", className: "btn primary", onClick: handleExport }, "轉成品"),
+      h("span", { className: "chip", title: t("topbar.revTitle") }, "rev " + revision),
+      h("button", {
+        type: "button",
+        id: "langToggle",
+        className: "btn",
+        "data-lang": langState === "en" ? "zh-TW" : "en",
+        title: langState === "en" ? t("lang.title.toZh") : t("lang.title.toEn"),
+        "aria-label": langState === "en" ? t("lang.title.toZh") : t("lang.title.toEn"),
+        onClick: function () { setLang(langState === "en" ? "zh-TW" : "en"); }
+      }, langState === "en" ? t("lang.label.toZh") : t("lang.label.toEn")),
+      h("button", { type: "button", className: "btn primary", onClick: handleExport }, t("btn.toProduct")),
       h("button", {
         type: "button", className: "btn",
         "aria-expanded": dockOpen ? "true" : "false",
         "aria-controls": "wb-dock",
         onClick: function () { setDockOpen(function (v) { return !v; }); }
-      }, dockOpen ? "收合面板" : "功能面板"),
+      }, dockOpen ? t("btn.collapseDock") : t("btn.openDock")),
       h("button", {
         type: "button", className: "btn",
-        title: "重新載入伺服器上的白板內容",
+        title: t("topbar.reloadTitle"),
         onClick: function () {
           hydrating.current = true;
           loadFailedRef.current = false;
           loadState().catch(function () {});
         }
-      }, "重新載入"),
+      }, t("btn.reload")),
       followId
         ? h("button", {
             type: "button", className: "btn primary",
-            title: "點擊其他使用者的名稱即可跟隨其視角",
+            title: t("topbar.followTitle"),
             onClick: function () {
               var peer = presences.filter(function (p) { return p.client_id === followId; })[0];
               if (peer) { toggleFollow(peer); } else { setFollowId(null); followIdRef.current = null; }
             }
-          }, "⤷ 跟隨中（" + ((presences.filter(function (p) { return p.client_id === followId; })[0] || {}).name || "使用者") + "）· 停止")
+          }, t("topbar.following", { name: (presences.filter(function (p) { return p.client_id === followId; })[0] || {}).name || t("user.name") }))
         : null,
-      h("button", { type: "button", className: "btn", popovertarget: "more-menu", "aria-label": "更多操作" }, "更多")
+      h("button", { type: "button", className: "btn", popovertarget: "more-menu", "aria-label": t("topbar.moreAria") }, t("btn.more"))
     ),
     moreMenu,
-    h("aside", { className: "dock", id: "wb-dock", "aria-label": "白板功能面板" },
+    h("aside", { className: "dock", id: "wb-dock", "aria-label": t("dock.aria") },
       h("div", { className: "dock-tabs", role: "tablist" },
         dockTabs.map(function (t) {
           return h("button", {
@@ -2721,17 +3344,17 @@ function WhiteboardApp() {
     conflict
       ? h("div", { className: "banner", role: "alert" },
           h("span", null,
-            "白板已被其他端更新"
-            + (conflict.revision ? "（rev " + conflict.revision + "）" : "")
-            + "，自動同步已暫停（本機修改尚未送出）"),
-          h("button", { type: "button", className: "btn", onClick: handleForceOverwrite }, "以本機內容覆蓋"),
-          h("button", { type: "button", className: "btn", onClick: handleReload }, "重新載入（捨棄本機修改）"))
+            t("banner.conflict")
+            + (conflict.revision ? t("banner.conflictRev", { rev: conflict.revision }) : "")
+            + t("banner.conflictTail")),
+          h("button", { type: "button", className: "btn", onClick: handleForceOverwrite }, t("btn.overwrite")),
+          h("button", { type: "button", className: "btn", onClick: handleReload }, t("btn.reloadDiscard")))
       : null,
     h("div", { className: "canvas-host", onPointerMove: handlePointerMove },
       h(ExcalidrawLib.Excalidraw, {
         excalidrawAPI: onApiReady,
         onChange: handleChange,
-        langCode: "zh-TW",
+        langCode: langState === "en" ? "en" : "zh-TW",
         initialData: { appState: { viewBackgroundColor: "#f8f9fa" } }
       }),
       h(OverlayLayer, {
@@ -2750,7 +3373,7 @@ function WhiteboardApp() {
       }),
       minimapOn
         ? h("div", { className: "minimap" },
-            h("span", { className: "minimap-title" }, "小地圖"),
+            h("span", { className: "minimap-title" }, t("minimap.title")),
             h(MiniMapView, { data: miniData, apiRef: excalidrawAPI, onJump: handleMiniJump }))
         : null
     ),
@@ -2760,23 +3383,23 @@ function WhiteboardApp() {
     },
       queue.length > 0
         ? h("div", { className: "queue-row" },
-            h("span", null, "待批次處理評論：" + queue.length + " 則（已綁定局部物件）"),
+            h("span", null, t("composer.queue", { n: queue.length })),
             h("span", { className: "spacer" }),
-            h("button", { type: "button", className: "btn ghost", onClick: function () { setQueue([]); } }, "清空"),
-            h("button", { type: "button", className: "btn primary", onClick: handleFlush }, "全部送出給 AI"))
+            h("button", { type: "button", className: "btn ghost", onClick: function () { setQueue([]); } }, t("btn.clear")),
+            h("button", { type: "button", className: "btn primary", onClick: handleFlush }, t("btn.flush")))
         : null,
       h("div", { className: "composer-inner" },
-        h("span", { className: "chip" }, selectedIds.length > 0 ? "已框選 " + selectedIds.length + " 項" : "全白板模式"),
+        h("span", { className: "chip" }, selectedIds.length > 0 ? t("composer.selection", { n: selectedIds.length }) : t("composer.boardMode")),
         h("input", {
           type: "text",
           value: prompt,
           onChange: function (e) { setPrompt(e.target.value); },
           placeholder: selectedIds.length > 0
-            ? "針對框選的物件下指令（例如：延伸列出 3 個階段交付物、轉成時間軸）…"
-            : "Ask OpenClaw：在白板上畫出系統架構圖、建立專案時間軸看板…",
-          "aria-label": "對 OpenClaw 下指令"
+            ? t("composer.placeholderSelection")
+            : t("composer.placeholderBoard"),
+          "aria-label": t("composer.aria")
         }),
-        h("button", { type: "button", className: "btn", onClick: handlePin, title: "先釘上評論，稍後與其他區塊一起批次送出" }, "加入佇列"),
+        h("button", { type: "button", className: "btn", onClick: handlePin, title: t("composer.pinTitle") }, t("btn.pin")),
         h("button", { type: "submit", className: "btn primary", disabled: busy }, "Ask OpenClaw")
       )
     ),
@@ -2784,6 +3407,7 @@ function WhiteboardApp() {
   );
 }
 
+applyStaticI18n();
 var root = ReactDOM.createRoot(document.getElementById("root"));
 root.render(h(WhiteboardApp));
 </script>

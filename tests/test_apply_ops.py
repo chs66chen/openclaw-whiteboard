@@ -1,17 +1,17 @@
-"""AI 通道新 op（update / highlight / comment）與唯讀查詢的測試。
+"""Tests for the new AI channel ops (update / highlight / comment) and the read-only query.
 
-背景
+Background
 ----
-2026-11-26 盤點發現 AI 寫入通道（apply_board.py）只能「建立／刪除」，
-無法就地更新既有元素、无法加高亮、无法留言，也沒有唯讀查詢 ——
-AI 等於在盲改畫面。本輪補上三個 op 與 --query。
+The inventory of 2026-11-26 found that the AI write channel (apply_board.py) could only "create
+or delete": it could not update an existing element in place, could not add a highlight, could not
+leave a comment and had no read-only query -- the AI was editing the canvas blind. This round adds three ops and --query.
 
-安全邊界
+Safety boundaries
 --------
-- update 只接受**既有**元素 id；找不到就中止（不靜默建立同名元素）。
-- update 走既有的 upsert 機制（id 命中即替換），既有元素一律保留。
-- comment 只寫 discussions.json，不動畫布元素、不 bump revision。
-- highlight 的矩形必須排在目標文字之前，否則半透明黃色會蓋住文字。
+- update only accepts the id of an **existing** element; if it is not found it aborts (it never silently creates an element with the same name).
+- update goes through the existing upsert mechanism (a matching id is replaced), existing elements are always preserved.
+- comment only writes discussions.json, it does not touch the canvas elements and does not bump the revision.
+- the highlight rectangle must come before the target text, otherwise the semi transparent yellow covers the text.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def _sticky(text="原始便利貼", x=100, y=100):
     return elements.make_sticky("st1", "st1_text", x, y, 180, 120, text, "#fff3bf", 16)
 
 
-# ── 唯讀查詢 ────────────────────────────────────────────────
+# --- read-only query ---
 def test_query_returns_container_text_and_skips_deleted(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     els = _sticky()
@@ -77,8 +77,8 @@ def test_query_returns_container_text_and_skips_deleted(monkeypatch, tmp_path):
     result = apply_board.query_board()
     ids = [e["id"] for e in result["elements"]]
     assert "st1" in ids
-    assert "gone" not in ids, "已刪除元素不應出現在摘要"
-    assert "st1_text" not in ids, "綁定文字子元素應由容器代表，不重複列出"
+    assert "gone" not in ids, "a deleted element must not appear in the summary"
+    assert "st1_text" not in ids, "the bound text child element is represented by its container and must not be listed twice"
     sticky = next(e for e in result["elements"] if e["id"] == "st1")
     assert sticky["text"] == "原始便利貼"
 
@@ -93,7 +93,7 @@ def test_query_does_not_write(monkeypatch, tmp_path):
     assert len(before["elements"]) == len(after["elements"])
 
 
-# ── update：就地更新 ────────────────────────────────────────
+# --- update: update in place ---
 def test_update_changes_bound_text_of_container(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
@@ -101,16 +101,19 @@ def test_update_changes_bound_text_of_container(monkeypatch, tmp_path):
         "operations": [{"op": "update", "id": "st1", "text": "改後的內容"}]
     })
     els = _by_id(_state()["elements"])
-    assert "st1" in els, "既有元素必須保留"
+    assert "st1" in els, "the existing element must be preserved"
     assert els["st1_text"]["originalText"] == "改後的內容"
-    assert els["st1_text"]["containerId"] == "st1", "綁定關係不得斷掉"
+    assert els["st1_text"]["containerId"] == "st1", "the binding must not be broken"
     assert result["revision_after"] == result["revision_before"] + 1
 
 
 def test_update_expands_container_when_text_needs_more_height(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
-    _seed(_sticky(text="短"))
+    _seed(_sticky(text="short"))
     before = _by_id(_state()["elements"])["st1"]["height"]
+    # A CJK fixture on purpose: the container has to be stretched for a
+    # long text, and the wide character branch of the text measurer is
+    # only reachable with full width text.
     long_text = "這是一段非常長的文字，用來確認容器會被自動撐開而不是讓文字溢出框外。" * 3
     apply_board.apply_spec({
         "operations": [{
@@ -119,8 +122,8 @@ def test_update_expands_container_when_text_needs_more_height(monkeypatch, tmp_p
         }]
     })
     els = _by_id(_state()["elements"])
-    assert els["st1"]["height"] > before, "文字變長時容器必須撐開"
-    assert els["st1_text"]["height"] <= els["st1"]["height"], "文字不得溢出容器"
+    assert els["st1"]["height"] > before, "the container must be stretched when the text gets longer"
+    assert els["st1_text"]["height"] <= els["st1"]["height"], "the text must not overflow the container"
 
 
 def test_update_moves_element_position(monkeypatch, tmp_path):
@@ -135,11 +138,11 @@ def test_update_moves_element_position(monkeypatch, tmp_path):
 
 
 def test_update_group_moves_members_together(monkeypatch, tmp_path):
-    """同群組元素必須跟著位移。
+    """The elements of the same group must move along.
 
-    注意：不可用「容器 + 綁定文字」測 —— 正規化每次寫入都會依容器尺寸
-    重算綁定文字的位置（fit_bound_text），會蓋掉群組位移的效果。
-    因此這裡用兩個獨立的矩形驗證純位移語意。
+    Note: do not use a "container + bound text" pair -- the normalisation recomputes the position
+    of the bound text on every write (fit_bound_text), which would cancel the group move effect.
+    Therefore two independent rectangles are used here to verify the pure offset semantics.
     """
     _patch(monkeypatch, tmp_path)
     _seed([
@@ -154,8 +157,8 @@ def test_update_group_moves_members_together(monkeypatch, tmp_path):
     els = _by_id(_state()["elements"])
     assert els["r1"]["x"] == 300
     assert els["r1"]["y"] == 400
-    assert els["r2"]["x"] == 600, "同群組元素必須跟著位移（dx=200）"
-    assert els["r2"]["y"] == 700, "同群組元素必須跟著位移（dy=300）"
+    assert els["r2"]["x"] == 600, "the elements of the same group must move along (dx=200)"
+    assert els["r2"]["y"] == 700, "the elements of the same group must move along (dy=300)"
 
 
 def test_update_without_group_leaves_other_elements_untouched(monkeypatch, tmp_path):
@@ -170,7 +173,7 @@ def test_update_without_group_leaves_other_elements_untouched(monkeypatch, tmp_p
         "operations": [{"op": "update", "id": "r1", "x": 300, "y": 400}]
     })
     els = _by_id(_state()["elements"])
-    assert els["r2"]["x"] == 400, "未指定 group 時其他元素不得跟著動"
+    assert els["r2"]["x"] == 400, "without an explicit group the other elements must not move"
     assert els["r2"]["y"] == 400
 
 
@@ -185,7 +188,7 @@ def test_update_unknown_id_aborts(monkeypatch, tmp_path):
     except SystemExit as exc:
         assert "nope" in str(exc)
     else:
-        raise AssertionError("update 找不到元素時必須中止")
+        raise AssertionError("update must abort when the element is not found")
     after = _state()
     assert before["revision"] == after["revision"]
     assert len(after["elements"]) == len(before["elements"])
@@ -201,12 +204,12 @@ def test_update_does_not_silently_create_new_element(monkeypatch, tmp_path):
     except SystemExit:
         pass
     else:
-        raise AssertionError("update 不得建立新元素")
+        raise AssertionError("update must not create a new element")
     ids = {e["id"] for e in _state()["elements"]}
     assert "brand_new" not in ids
 
 
-# ── highlight：螢光筆 ───────────────────────────────────────
+# --- highlight: the highlighter ---
 def test_highlight_created_with_expected_style(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
@@ -233,7 +236,7 @@ def test_highlight_is_layered_before_target_text(monkeypatch, tmp_path):
         e["id"] for e in _state()["elements"]
         if (e.get("customData") or {}).get("kind") == "highlight"
     )
-    assert order.index(hl_id) < order.index("st1_text"), "高亮必須排在文字之前"
+    assert order.index(hl_id) < order.index("st1_text"), "the highlight must come before the text"
 
 
 def test_highlight_target_must_be_text(monkeypatch, tmp_path):
@@ -246,10 +249,10 @@ def test_highlight_target_must_be_text(monkeypatch, tmp_path):
     except SystemExit as exc:
         assert "文字" in str(exc)
     else:
-        raise AssertionError("highlight 目標不是文字元素時必須中止")
+        raise AssertionError("highlight must abort when the target is not a text element")
 
 
-# ── comment：留言 ──────────────────────────────────────────
+# --- comment: leave a message ---
 def test_comment_creates_thread_without_touching_canvas(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
@@ -257,11 +260,11 @@ def test_comment_creates_thread_without_touching_canvas(monkeypatch, tmp_path):
     result = apply_board.apply_spec({
         "operations": [{
             "op": "comment", "id": "cmt1", "title": "這張有問題",
-            "body": "請補上時程", "element_id": "st1",
+            "body": "please add the schedule", "element_id": "st1",
         }]
     })
     after = _state()
-    assert after["revision"] == before["revision"], "留言不應 bump 畫布 revision"
+    assert after["revision"] == before["revision"], "a comment must not bump the canvas revision"
     assert len(after["elements"]) == len(before["elements"])
     threads = discussions.list_threads()
     assert len(threads) == 1
@@ -270,25 +273,25 @@ def test_comment_creates_thread_without_touching_canvas(monkeypatch, tmp_path):
     assert result["comments_created"] and result["comments_created"][0] == threads[0]["id"]
 
 
-# ── 回歸：既有 op 仍可用 ───────────────────────────────────
+# --- regression: the existing ops still work ---
 def test_existing_ops_still_work(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed([])
     apply_board.apply_spec({
         "operations": [
-            {"op": "section", "id": "sec1", "title": "分區", "x": 0, "y": 0,
+            {"op": "section", "id": "sec1", "title": "section", "x": 0, "y": 0,
              "width": 600, "height": 400},
-            {"op": "sticky", "id": "stA", "text": "便利貼", "x": 10, "y": 20},
-            {"op": "box", "id": "bA", "text": "方塊", "x": 30, "y": 40},
+            {"op": "sticky", "id": "stA", "text": "sticky note", "x": 10, "y": 20},
+            {"op": "box", "id": "bA", "text": "box", "x": 30, "y": 40},
             {"op": "arrow", "id": "arA", "from": "stA", "to": "bA", "x": 60, "y": 50},
-            {"op": "todo", "id": "tdA", "items": ["買牛奶"], "x": 100, "y": 200},
+            {"op": "todo", "id": "tdA", "items": ["buy milk"], "x": 100, "y": 200},
             {"op": "code", "id": "cdA", "code": "print('hi')", "x": 300, "y": 200},
         ]
     })
     ids = {e["id"] for e in _state()["elements"]}
     for expected in ("sec1", "sec1_title", "stA", "stA_text", "bA", "bA_text",
                      "arA", "tdA", "cdA"):
-        assert expected in ids, "缺少元素: " + expected
+        assert expected in ids, "missing element: " + expected
 
 
 def test_delete_still_works(monkeypatch, tmp_path):
@@ -304,7 +307,7 @@ def test_dry_run_does_not_write(monkeypatch, tmp_path):
     _seed(_sticky())
     before = _state()
     result = apply_board.apply_spec(
-        {"operations": [{"op": "sticky", "id": "st9", "text": "預覽"}]},
+        {"operations": [{"op": "sticky", "id": "st9", "text": "preview"}]},
         dry_run=True,
     )
     assert result["dry_run"] is True

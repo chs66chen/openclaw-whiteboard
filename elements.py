@@ -1,12 +1,16 @@
-"""Excalidraw 元素 schema 產生器。
+"""The generator of the Excalidraw element schemas.
 
-所有寫入白板的元素都必須經由本模組建構，以保證欄位完整
-(seed / version / versionNonce / isDeleted / roughness / strokeStyle / ...)。
-缺 seed 會讓 Excalidraw 視為不同物件，boundElements 配對也會壞掉，
-導致文字脫框、框選失效。
+Every element that is written to the whiteboard has to be built by this
+module, so that the fields are complete
+(seed / version / versionNonce / isDeleted / roughness / strokeStyle / ...).
+A missing seed makes Excalidraw treat it as a different object, and the
+pairing of the boundElements breaks, which leads to a text outside of its box
+and to a broken selection.
 
-另提供 normalize_elements() 作為安全網：讀到舊版或 AI 手寫的
-不完整元素時自動補齊缺漏欄位，並修復文字與外框的雙向綁定。
+normalize_elements() is also provided as a safety net: when an old version or
+an element written by hand by the AI is read, the missing fields are filled in
+automatically and the two way binding between the text and its container is
+repaired.
 """
 from __future__ import annotations
 
@@ -21,36 +25,40 @@ STICKY_COLORS = ("#fff3bf", "#ffec99", "#b2f2bb", "#ffc9c9", "#d0bfff")
 SECTION_COLOR = "#f1f3f5"
 SECTION_STROKE = "#adb5bd"
 DEFAULT_FONT_SIZE = 16
-# Excalidraw 的預設行高比例（實際儲存的 lineHeight 單位是像素 = fontSize * 此值）
+# The default line height ratio of Excalidraw (the stored unit of lineHeight
+# is a pixel = fontSize * this value)
 DEFAULT_LINE_HEIGHT = 1.25
 DEFAULT_TEXT_COLOR = "#1e1e1e"
 DEFAULT_STROKE = "#1e1e1e"
 
 
 def new_seed() -> int:
-    """產生 Excalidraw 用的隨機 seed（同一元素必須固定，重繪才不會變形）。"""
+    """Generate a random seed for Excalidraw (it has to stay the same for an
+    element, otherwise the shape changes on every redraw)."""
     return random.randint(SEED_MIN, SEED_MAX)
 
 
 def stable_seed(el_id: str, salt: str = "") -> int:
-    """由元素 id 推導的固定 seed。
+    """A fixed seed derived from the id of the element.
 
-    normalize_element 補欄位時必須用「可重現」的 seed：若用隨機值，
-    每次讀檔都會得到不同的元素內容，導致內容指紋每次都變、revision 被
-    誤判為「外部改寫」而產生假衝突。
+    normalize_element must fill in a "reproducible" seed: with a random value
+    every read of the file would produce a different element content, so the
+    content fingerprint would change every time and the revision would be
+    mistaken for an "external rewrite" and produce false conflicts.
     """
     digest = hashlib.sha1((str(el_id) + "|" + salt).encode("utf-8")).hexdigest()
     return SEED_MIN + (int(digest[:8], 16) % (SEED_MAX - SEED_MIN + 1))
 
 
 def make_id(prefix: str, *parts: Any) -> str:
-    """以內容雜湊產生穩定且唯一的元素 id。"""
+    """Generate a stable and unique element id from the content hash."""
     raw = "|".join([prefix, *[str(p) for p in parts]])
     return prefix + "_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
 def el_id_default(el_type: str) -> str:
-    """缺少 id 的元素用的預設 id（由型別推導，穩定可重現）。"""
+    """The default id for an element without an id (derived from the type,
+    stable and reproducible)."""
     return make_id(el_type)
 
 
@@ -91,7 +99,8 @@ def _base(
         "updated": 1,
         "link": None,
         "locked": False,
-        # scale：線性元素的縮放比例。SPEC §5 W2 明列此欄位，故統一產出。
+        # scale: the zoom factor of a linear element. The SPEC §5 W2 lists
+        # this field explicitly, so it is always produced.
         "scale": [1, 1],
     }
 
@@ -155,9 +164,11 @@ def text(
             "textAlign": text_align,
             "verticalAlign": vertical_align,
             "containerId": container_id,
-            # lineHeight 是「比例」（Excalidraw 以 fontSize * lineHeight 取得像素行高）。
-            # 寫成像素會讓 restore 階段算出的 baseline 暴增（實測 20 → baseline 164），
-            # 文字被畫到容器之外。
+            # lineHeight is a "ratio" (Excalidraw computes the pixel line
+            # height with fontSize * lineHeight).
+            # Writing it as a pixel value makes the baseline computed in the
+            # restore phase explode (measured 20 -> baseline 164), and the
+            # text is drawn outside of the container.
             "lineHeight": DEFAULT_LINE_HEIGHT,
             "autoResize": True,
         }
@@ -208,11 +219,14 @@ def arrow(
 
 
 def _char_width(ch: str, font_size: int) -> float:
-    """估算單一字元的寬度（近似 Excalidraw 的字型度量）。
+    """Estimate the width of a single character (an approximation of the font
+    metrics of Excalidraw).
 
-    全形（中日韓／全形標點／假名）約 1.0 em，拉丁字元約 0.5 em。
-    這是近似值：Excalidraw 以 element.height 推算 baseline 偏移，
-    估算偏差只會讓文字稍微偏高或偏低，不會讓文字消失。
+    A full width character (CJK / full width punctuation / kana) is about
+    1.0 em, a latin character about 0.5 em.
+    This is an approximation: Excalidraw derives the baseline offset from
+    element.height, so a deviation of the estimate only makes the text sit a
+    little too high or too low, it never makes the text disappear.
     """
     code = ord(ch)
     if (
@@ -242,17 +256,23 @@ def measure_text(
     max_width: float,
     line_height: float = DEFAULT_LINE_HEIGHT,
 ) -> Tuple[int, float, str]:
-    """估算文字在指定寬度下的行數、像素高度，並回傳換行後的文字。
+    """Estimate the number of lines, the pixel height and the wrapped text of
+    a text at the given width.
 
-    為什麼需要它：Excalidraw 渲染文字時，baseline 偏移是
-    fillText(line, x, (行序+1) * 行高px - (element.height - baseline))。
-    也就是說 **綁定文字的 height 必須等於實際文字高度**，
-    否則整段文字會被畫到容器之外 —— 使用者看到的就是「方塊是空的」。
-    這是實測確認過的缺陷（height=90 而實際只有 2 行 x 20px = 40px）。
+    Why it is needed: when Excalidraw renders a text, the baseline offset is
+    fillText(line, x, (line index + 1) * line height px - (element.height -
+    baseline)).
+    In other words, **the height of a bound text must be equal to the real
+    height of the text**, otherwise the whole text is drawn outside of the
+    container - and the user sees an "empty box".
+    This is a defect that was confirmed by measurement (height=90 while there
+    were only 2 lines x 20px = 40px).
 
-    另外 Excalidraw 在渲染時 **只依換行符斷行、不會自動換行**
-    （自動換行只發生在 WYSWYG 編輯器內），因此長文字必須由這裡
-    插入換行，否則會溢出容器寬度。
+    Moreover Excalidraw **only breaks the lines at the line break characters
+    and never wraps automatically** while rendering (the automatic wrapping
+    only happens inside the WYSIWYG editor), so the line breaks of a long
+    text have to be inserted here, otherwise it overflows the width of the
+    container.
     """
     line_px = font_size * line_height
     max_width = max(float(max_width), 1.0)
@@ -284,10 +304,12 @@ BOUND_TEXT_PADDING = 15
 
 
 def fit_bound_text(container: Dict[str, Any], label: Dict[str, Any]) -> None:
-    """依容器尺寸修正綁定文字的寬、高與位置（就地修改）。
+    """Fix the width, the height and the position of a bound text according to
+    the size of its container (modified in place).
 
-    這是讓「AI 產生的方塊看得到文字」的關鍵：
-    文字高度必須等於量測高度，否則 Excalidraw 會把它畫到框外。
+    This is the key to "the boxes produced by the AI show their text": the
+    height of the text has to be equal to the measured height, otherwise
+    Excalidraw draws it outside of the box.
     """
     try:
         font_size = int(label.get("fontSize") or DEFAULT_FONT_SIZE)
@@ -304,20 +326,22 @@ def fit_bound_text(container: Dict[str, Any], label: Dict[str, Any]) -> None:
     _, text_h, wrapped = measure_text(
         label.get("originalText") or label.get("text") or "", font_size, inner_w
     )
-    # text = 換行後的版本（實際渲染用）；originalText 保留原始內容（編輯時用）
+    # text = the wrapped version (used for the actual rendering);
+    # originalText keeps the original content (used while editing)
     label["text"] = wrapped
     label["width"] = inner_w
     label["height"] = text_h
     label["x"] = container_x + BOUND_TEXT_PADDING
     label["y"] = container_y + max((container_h - text_h) / 2.0, 0)
-    # 容器裝不下文字時撐開容器
+    # The container is widened when it cannot hold the text
     needed = text_h + BOUND_TEXT_PADDING * 2
     if container_h < needed:
         container["height"] = needed
 
 
 def bind_text(box: Dict[str, Any], label: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """建立文字與外框的雙向綁定（containerId <-> boundElements）。"""
+    """Build the two way binding between a text and its container
+    (containerId <-> boundElements)."""
     bindings = [
         b for b in (box.get("boundElements") or []) if b.get("type") != "text"
     ]
@@ -333,7 +357,9 @@ def bind_arrow(
     start_el: Optional[Dict[str, Any]],
     end_el: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """把箭頭兩端綁到起訖元素，並在起訖元素的 boundElements 登記 arrow。"""
+    """Bind the two ends of an arrow to the start and the end element, and
+    register the arrow in the boundElements of the start and the end
+    element."""
     for key, target in (("startBinding", start_el), ("endBinding", end_el)):
         if not target:
             arrow_el[key] = None
@@ -347,7 +373,8 @@ def bind_arrow(
 
 
 def estimate_text_height(content: str, width: float, font_size: int = DEFAULT_FONT_SIZE) -> float:
-    """粗估文字高度（CJK 以字寬計，西文以半字寬計）。"""
+    """Roughly estimate the height of a text (the CJK characters count as a
+    full character width, the latin ones as a half)."""
     if width <= 0:
         return float(font_size) * 1.25
     per_line = max(1, int(width // (font_size * 0.95)))
@@ -397,7 +424,8 @@ def make_sticky(
     color: str = "#fff3bf",
     font_size: int = DEFAULT_FONT_SIZE,
 ) -> List[Dict[str, Any]]:
-    """便利貼（Excalidraw 的便利貼就是黃色矩形 + 綁定文字）。"""
+    """A sticky note (the sticky note of Excalidraw is a yellow rectangle with
+    a bound text)."""
     box = rectangle(sticky_id, x, y, width, height, color, "#f08c00")
     label = text(
         text_id,
@@ -423,7 +451,9 @@ def make_section(
     height: float,
     title: str,
 ) -> List[Dict[str, Any]]:
-    """分區框：低飽和度虛線大矩形 + 左上角標題文字（標題不綁定容器）。"""
+    """A section frame: a big dashed rectangle with a low saturation plus the
+    title text in the top left corner (the title is not bound to a
+    container)."""
     sec = rectangle(
         section_id,
         x,
@@ -462,7 +492,7 @@ def grid_positions(
     gap_x: float = 24,
     gap_y: float = 24,
 ) -> List[Tuple[float, float]]:
-    """回傳 2 欄網格（或 cols x rows）座標清單。"""
+    """Return the coordinates of a 2 column grid (or of cols x rows)."""
     positions: List[Tuple[float, float]] = []
     for r in range(max(1, rows)):
         for c in range(max(1, columns)):
@@ -476,9 +506,11 @@ def grid_positions(
 
 
 def _repair_bindings(elements: Sequence[Dict[str, Any]]) -> None:
-    """修復文字 <-> 外框、箭頭 <-> 起訖 的綁定一致性。
+    """Repair the consistency of the bindings text <-> box and
+    arrow <-> start/end.
 
-    以「文字元素」為主體逐一声明綁定。
+    The bindings are declared one by one, with the "text element" as the
+    subject.
     """
     by_id = {el.get("id"): el for el in elements if el.get("id")}
     for el in elements:
@@ -488,8 +520,9 @@ def _repair_bindings(elements: Sequence[Dict[str, Any]]) -> None:
         container_id = el.get("containerId")
         if container_id and container_id in by_id:
             box = by_id[container_id]
-            # 只追加不刪除：同一個外框可以綁多個文字，刪除既有綁定會讓
-            # 前一個文字的綁定被永久遺失。
+            # Only append, never delete: the same box can bind several texts,
+            # and deleting an existing binding would make the binding of the
+            # previous text disappear forever.
             bindings = list(box.get("boundElements") or [])
             if not any(
                 b.get("id") == el_id and b.get("type") == "text" for b in bindings
@@ -507,7 +540,7 @@ def _repair_bindings(elements: Sequence[Dict[str, Any]]) -> None:
 
 
 def normalize_element(el: Dict[str, Any]) -> Dict[str, Any]:
-    """補齊單一元素缺漏的欄位（安全網）。"""
+    """Fill in the missing fields of a single element (the safety net)."""
     if not isinstance(el, dict):
         return el
     out = dict(el)
@@ -523,9 +556,12 @@ def normalize_element(el: Dict[str, Any]) -> Dict[str, Any]:
         out.get("strokeColor", DEFAULT_STROKE),
         out.get("backgroundColor", "transparent"),
     )
-    # seed / versionNonce 必須「可重現」：若補的是隨機值，每次讀檔都會得到
-    # 不同的元素內容 → 內容指紋每次都變 → revision 被誤判為「外部改寫」而
-    # 產生假衝突。因此缺 seed 的元素一律用 stable_seed 由 id 推導。
+    # The seed / versionNonce have to be "reproducible": if a random value
+    # were filled in, every read of the file would produce a different
+    # element content -> the content fingerprint would change every time ->
+    # the revision would be mistaken for an "external rewrite" and would
+    # produce false conflicts. Therefore an element without a seed always
+    # gets a stable_seed derived from its id.
     defaults["seed"] = stable_seed(el_id)
     defaults["versionNonce"] = stable_seed(el_id, "nonce")
     for key, value in defaults.items():
@@ -548,7 +584,8 @@ def normalize_element(el: Dict[str, Any]) -> Dict[str, Any]:
         out.setdefault("originalText", out.get("text", ""))
         out.setdefault("fontSize", DEFAULT_FONT_SIZE)
         out.setdefault("fontFamily", 1)
-        # lineHeight 是「比例」；舊資料若誤寫成像素（> 5）則換算回比例。
+        # lineHeight is a "ratio"; if the old data mistakenly stored it as a
+        # pixel value (> 5) it is converted back into a ratio.
         lh = out.get("lineHeight")
         fs = out.get("fontSize", DEFAULT_FONT_SIZE)
         if isinstance(lh, (int, float)) and lh > 5:
@@ -563,14 +600,16 @@ def normalize_element(el: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def normalize_elements(elements: Iterable[Any]) -> List[Dict[str, Any]]:
-    """批次正規化元素並修復綁定關係。"""
+    """Normalize a batch of elements and repair the binding relations."""
     cleaned: List[Dict[str, Any]] = []
     for el in elements or []:
         if isinstance(el, dict):
             cleaned.append(normalize_element(el))
     _repair_bindings(cleaned)
-    # 綁定文字的第二輪修正：依容器尺寸重算文字高度與位置。
-    # Excalidraw 以 element.height 推算 baseline 偏移，高度不對文字就會被畫到框外。
+    # The second pass of the bound texts: the height and the position of the
+    # text are recomputed according to the size of the container.
+    # Excalidraw derives the baseline offset from element.height, so a wrong
+    # height draws the text outside of the box.
     by_id = {el.get("id"): el for el in cleaned if el.get("id")}
     for el in cleaned:
         container_id = el.get("containerId")
@@ -584,7 +623,8 @@ def normalize_elements(elements: Iterable[Any]) -> List[Dict[str, Any]]:
 
 
 def container_text_map(elements: Iterable[Dict[str, Any]]) -> Dict[str, str]:
-    """建立 containerId -> 文字內容 的對應表（拓撲重建用）。"""
+    """Build the mapping containerId -> the text content (used to rebuild the
+    topology)."""
     mapping: Dict[str, str] = {}
     for el in elements or []:
         if el.get("type") == "text" and el.get("containerId"):

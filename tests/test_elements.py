@@ -1,4 +1,4 @@
-"""elements.py 單元測試。"""
+"""Unit tests of elements.py."""
 from __future__ import annotations
 
 import sys
