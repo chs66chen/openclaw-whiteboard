@@ -637,6 +637,9 @@ class BoardSession:
             timeout=15_000,
         )
 
+    def status_text(self) -> str:
+        return (self.page.inner_text(".status-text") or "").strip()
+
     def open_comments_tab(self) -> None:
         tabs = self.page.query_selector_all(".dock-tab")
         assert tabs, "the dock has no tabs"
@@ -705,6 +708,38 @@ def test_browser_language_toggle_switches_ui_without_reload(browser, cdn_ok):
         # window before the click survives it (a reload would wipe it).
         assert session.page.evaluate("window.__wbNoReload === true"), (
             "the page was reloaded while switching the language"
+        )
+
+        errors = session.all_errors()
+        assert not errors, "uncaught JavaScript errors while switching: %r" % (errors,)
+
+
+def test_browser_status_line_is_translated_after_switching_to_english(browser, cdn_ok):
+    """The status line must be re-translated when the language changes.
+
+    The status line stores the message key (plus its variables), not the
+    already translated string, so switching the language re-renders it in the
+    new language.  Before that fix the line kept the Chinese text it was
+    initialised with ("已連線"), which the user could see right after the
+    switch.
+    """
+    with BoardSession(browser, _board_html()) as session:
+        session.wait_for_mount()
+
+        zh_status = session.status_text()
+        assert zh_status, "the status line is empty"
+        assert re.search(r"[\u4e00-\u9fff]", zh_status), (
+            "expected the Traditional Chinese status text in the default "
+            "language, got %r" % zh_status
+        )
+
+        session.switch_to_english()
+
+        en_status = session.status_text()
+        assert en_status, "the status line is empty after the switch"
+        assert not re.search(r"[\u4e00-\u9fff]", en_status), (
+            "the status line still contains Chinese after switching to "
+            "English: %r" % en_status
         )
 
         errors = session.all_errors()

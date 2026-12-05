@@ -47,6 +47,11 @@ from pathlib import Path
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+
+import templates  # noqa: E402
+
 BOARD_HTML = PROJECT / "frontend" / "board.html"
 SERVER_PY = PROJECT / "server.py"
 
@@ -727,3 +732,109 @@ def test_backend_error_response_carries_the_bilingual_pair(whiteboard_client):
     )
     assert pick_msg(body, "detail", "en") == body["detail_en"]
     assert pick_msg(body, "detail", "zh-TW") == body["detail"]
+
+
+# ---------------------------------------------------------------------------
+# The persisted values stay pure Traditional Chinese
+#
+# The board content is written to data/board_state.json and is forwarded to
+# Jira / Redmine.  A bilingual value would change that data format, so the
+# English counterpart of a persisted value belongs to the display layer: a
+# twin field, the frontend dictionary or the deliverable builder.
+# ---------------------------------------------------------------------------
+def _has_inline_english(text: str) -> bool:
+    """Whether the string carries an English counterpart inline."""
+    if not text:
+        return False
+    for sep in (" / ", "・", "— ", " ("):
+        index = text.find(sep)
+        if index > 0 and re.search(r"[A-Za-z]{3,}", text[index:]):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("tpl_id", templates.TEMPLATE_IDS)
+def test_persisted_template_values_stay_pure_chinese(tpl_id):
+    """The text of a template element is persisted board content."""
+    elements = templates.build_template(tpl_id, 0, 0)
+    texts = [el.get("text") or "" for el in elements if el.get("text")]
+    assert texts, f"{tpl_id} has no text"
+    for text in texts:
+        assert not _has_inline_english(text), (
+            "a persisted template value must not mix Chinese and English: %r"
+            % text
+        )
+
+
+def test_template_catalog_exposes_the_english_twins():
+    """The catalog is API data: the Chinese value stays, the English twin is
+    added next to it."""
+    catalog = templates.template_catalog()
+    assert len(catalog) == len(templates.TEMPLATES)
+    for item in catalog:
+        assert item["name"], "the Chinese name must stay"
+        assert item["desc"], "the Chinese description must stay"
+        assert item["name_en"], "the English name twin must exist"
+        assert item["desc_en"], "the English description twin must exist"
+        assert not any("\u4e00" <= char <= "\u9fff" for char in item["name_en"])
+        assert not any("\u4e00" <= char <= "\u9fff" for char in item["desc_en"])
+
+
+def test_the_chinese_template_names_are_unchanged():
+    """The Chinese values of the catalog must not drift."""
+    expected = {
+        "swot": "SWOT 分析",
+        "kanban": "看板 Kanban",
+        "mindmap": "心智圖",
+        "journey": "使用者旅程地圖",
+        "flowchart": "流程圖",
+        "architecture": "系統架構圖",
+    }
+    for item in templates.template_catalog():
+        assert item["name"] == expected[item["id"]], (
+            "the Chinese name of the template %r changed" % item["id"]
+        )
+
+
+def _build_canvas_module():
+    """Import scripts/wb_build_canvas.py as a module."""
+    import importlib.util
+
+    path = PROJECT / "scripts" / "wb_build_canvas.py"
+    spec = importlib.util.spec_from_file_location("wb_build_canvas", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_deliverable_translates_the_template_defaults_only():
+    """The English deliverable translates the default texts of the templates
+    (display layer), and keeps every text that a user wrote verbatim."""
+    builder = _build_canvas_module()
+    english = builder.STRINGS["en"]
+    chinese = builder.STRINGS["zh-TW"]
+
+    assert builder.localize_template_text("優勢", english, "tpl_swot_sec_1") \
+        == "Strengths"
+    assert builder.localize_template_text("點擊寫入第 1 點", english,
+                                          "tpl_swot_sticky_1") \
+        == "Click to write point 1"
+    assert builder.localize_template_text("卡片 2", english, "tpl_kb_card_1") \
+        == "Card 2"
+    # The Chinese build never translates.
+    assert builder.localize_template_text("優勢", chinese, "tpl_swot_sec_1") \
+        == "優勢"
+    # A text that the user wrote is never translated, even when it happens to
+    # look like a template default.
+    assert builder.localize_template_text("優勢", english, "user_note_1") \
+        == "優勢"
+
+
+def test_the_template_prefix_is_part_of_the_mapping_contract():
+    builder = _build_canvas_module()
+    assert builder.TEMPLATE_ID_PREFIX == "tpl_"
+    for value, translated in builder.TEMPLATE_DEFAULT_TEXT_EN.items():
+        assert translated, "every template default needs an English text"
+        assert not any("\u4e00" <= char <= "\u9fff" for char in translated), (
+            "the English text of %r must not contain Chinese" % value
+        )

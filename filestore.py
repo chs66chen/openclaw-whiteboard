@@ -78,15 +78,20 @@ def read_files(ids: Any = None, path: Optional[Path] = None) -> Dict[str, Any]:
 
 def merge_files(
     incoming: Any, path: Optional[Path] = None
-) -> Tuple[int, int, List[str]]:
+) -> Tuple[int, int, List[Dict[str, str]]]:
     """Merge the files; returns (the number added, the number updated, the
-    reasons of the skips)."""
+    reasons of the skips).
+
+    Every skip reason is a bilingual pair ("error" plus "error_en"), the same
+    convention as the rest of the project: the reason is written into the
+    board state, so it must not carry a mixed-language string.
+    """
     if not isinstance(incoming, dict):
-        return 0, 0, ["files 不是物件 / files is not an object"]
+        return 0, 0, [{"error": "files 不是物件", "error_en": "files is not an object"}]
     target = _resolve(path)
     added = 0
     updated = 0
-    errors: List[str] = []
+    errors: List[Dict[str, str]] = []
     with boardio.file_lock(target):
         files = _read(target)
         # The base of the total: all the existing files are counted in
@@ -94,17 +99,27 @@ def merge_files(
         total = _size(files)
         for file_id, meta in incoming.items():
             if not isinstance(meta, dict):
-                errors.append("%s：格式不合法 / the format is not valid" % file_id)
+                errors.append({
+                    "error": "%s：格式不合法" % file_id,
+                    "error_en": "%s: the format is not valid" % file_id,
+                })
                 continue
             data_url = meta.get("dataURL") or meta.get("dataUrl")
             if not isinstance(data_url, str) or not data_url.startswith("data:"):
-                errors.append("%s：缺少 dataURL / the dataURL is missing" % file_id)
+                errors.append({
+                    "error": "%s：缺少 dataURL" % file_id,
+                    "error_en": "%s: the dataURL is missing" % file_id,
+                })
                 continue
             size = len(data_url)
             if size > MAX_FILE_BYTES:
                 errors.append(
-                    "%s：檔案過大（%.1f MB） / the file is too big (%.1f MB)"
-                    % (file_id, size / 1048576.0, size / 1048576.0)
+                    {
+                        "error": "%s：檔案過大（%.1f MB）"
+                        % (file_id, size / 1048576.0),
+                        "error_en": "%s: the file is too big (%.1f MB)"
+                        % (file_id, size / 1048576.0),
+                    }
                 )
                 continue
             existing = files.get(file_id)
@@ -113,9 +128,13 @@ def merge_files(
                 old_size = len(existing.get("dataURL") or "")
             if total - old_size + size > MAX_TOTAL_BYTES:
                 errors.append(
-                    "檔案庫已達 %d MB 上限，剩餘略過 / the file store reached "
-                    "the limit of %d MB, the rest is skipped"
-                    % (MAX_TOTAL_BYTES // 1048576, MAX_TOTAL_BYTES // 1048576)
+                    {
+                        "error": "檔案庫已達 %d MB 上限，剩餘略過"
+                        % (MAX_TOTAL_BYTES // 1048576),
+                        "error_en": "the file store reached the limit of "
+                        "%d MB, the rest is skipped"
+                        % (MAX_TOTAL_BYTES // 1048576),
+                    }
                 )
                 break
             total = total - old_size + size

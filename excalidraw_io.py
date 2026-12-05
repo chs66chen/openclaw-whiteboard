@@ -179,42 +179,63 @@ def parse_native_file(payload: Any) -> Dict[str, Any]:
     }
 
 
-def _parse_files(raw: Any) -> Tuple[Dict[str, Any], List[str]]:
-    """Validate the image files (base64 dataURL) and apply the size limit."""
+def _parse_files(raw: Any) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
+    """Validate the image files (base64 dataURL) and apply the size limit.
+
+    Every skip reason is a bilingual pair ("error" plus "error_en"): the
+    reasons travel to the client inside the response, so they must not carry
+    a mixed-language string.
+    """
     out: Dict[str, Any] = {}
-    errors: List[str] = []
+    errors: List[Dict[str, str]] = []
     if raw is None:
         return out, errors
     if not isinstance(raw, dict):
-        return out, ["files 欄位不是物件，已略過 / the files field is not an object, it was skipped"]
+        return out, [
+            {
+                "error": "files 欄位不是物件，已略過",
+                "error_en": "the files field is not an object, it was skipped",
+            }
+        ]
     total = 0
     for file_id, meta in raw.items():
         if not isinstance(meta, dict):
             errors.append(
-                "%s：格式不合法，已略過 / the format is not valid, it was skipped"
-                % file_id
+                {
+                    "error": "%s：格式不合法，已略過" % file_id,
+                    "error_en": "%s: the format is not valid, it was skipped" % file_id,
+                }
             )
             continue
         data_url = meta.get("dataURL") or meta.get("dataUrl")
         if not isinstance(data_url, str) or not data_url.startswith("data:"):
             errors.append(
-                "%s：缺少 dataURL，已略過 / the dataURL is missing, it was skipped"
-                % file_id
+                {
+                    "error": "%s：缺少 dataURL，已略過" % file_id,
+                    "error_en": "%s: the dataURL is missing, it was skipped" % file_id,
+                }
             )
             continue
         size = len(data_url)
         if size > MAX_IMPORT_FILE_BYTES:
             errors.append(
-                "%s：檔案過大（%.1f MB），已略過 / the file is too big (%.1f MB), "
-                "it was skipped" % (file_id, size / 1048576.0, size / 1048576.0)
+                {
+                    "error": "%s：檔案過大（%.1f MB），已略過"
+                    % (file_id, size / 1048576.0),
+                    "error_en": "%s: the file is too big (%.1f MB), it was skipped"
+                    % (file_id, size / 1048576.0),
+                }
             )
             continue
         if total + size > MAX_IMPORT_TOTAL_FILE_BYTES:
             errors.append(
-                "圖片總量超過 %d MB，剩餘檔案已略過 / the total of the images is "
-                "over %d MB, the remaining files were skipped"
-                % (MAX_IMPORT_TOTAL_FILE_BYTES // 1048576,
-                   MAX_IMPORT_TOTAL_FILE_BYTES // 1048576)
+                {
+                    "error": "圖片總量超過 %d MB，剩餘檔案已略過"
+                    % (MAX_IMPORT_TOTAL_FILE_BYTES // 1048576),
+                    "error_en": "the total of the images is over %d MB, the "
+                    "remaining files were skipped"
+                    % (MAX_IMPORT_TOTAL_FILE_BYTES // 1048576),
+                }
             )
             break
         total += size

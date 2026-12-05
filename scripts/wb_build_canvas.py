@@ -187,6 +187,91 @@ def is_unnamed_title(text: str) -> bool:
     first_line = (text or "").splitlines()[0].strip() if text else ""
     return first_line in UNNAMED_SECTION_TITLES
 
+
+# The texts that the template library writes into the scene are persisted
+# board content, therefore they stay pure Traditional Chinese (see
+# docs/DESIGN.md, section 4.1).  The English deliverable still has to read
+# well, so the *default* texts of the templates are translated here, in the
+# display layer only.  The translation is applied to the elements whose id
+# starts with the template prefix, so a text that a user typed themselves is
+# never touched.
+TEMPLATE_ID_PREFIX = "tpl_"
+
+TEMPLATE_DEFAULT_TEXT_EN = {
+    # SWOT
+    "優勢": "Strengths",
+    "劣勢": "Weaknesses",
+    "機會": "Opportunities",
+    "威脅": "Threats",
+    # Kanban
+    "待辦": "To do",
+    "進行中": "In progress",
+    "待驗收": "To be accepted",
+    "完成": "Done",
+    # Mind map
+    "中心主題": "Central topic",
+    "分支 A": "Branch A",
+    "分支 B": "Branch B",
+    "分支 C": "Branch C",
+    "分支 D": "Branch D",
+    # User journey
+    "認知": "Awareness",
+    "考慮": "Consideration",
+    "購買": "Purchase",
+    "使用": "Usage",
+    "推薦": "Recommendation",
+    # Flowchart
+    "開始": "Start",
+    "結束": "End",
+    "判斷？": "Decision?",
+    # Architecture
+    "前端層": "Frontend layer",
+    "後端層": "Backend layer",
+    "資料層": "Data layer",
+    "行動端": "Mobile client",
+    "桌面殼": "Desktop shell",
+    "應用服務": "Application service",
+    "任務排程": "Task scheduler",
+    "快取": "Cache",
+    "物件儲存": "Object storage",
+}
+
+TEMPLATE_DEFAULT_PATTERN_TEXT = {
+    r"^點擊寫入第 (\d+) 點$": r"Click to write point \1",
+    r"^卡片 (\d+)$": r"Card \1",
+    r"^情緒 / 行為 (\d+)$": r"Emotion / behaviour \1",
+    r"^步驟 (\d+)$": r"Step \1",
+}
+
+TEMPLATE_DEFAULT_PATTERNS = tuple(
+    (re.compile(pattern), replacement)
+    for pattern, replacement in TEMPLATE_DEFAULT_PATTERN_TEXT.items()
+)
+
+
+def is_template_element(element_id: str) -> bool:
+    """Whether the element was created by the template library."""
+    return bool(element_id) and element_id.startswith(TEMPLATE_ID_PREFIX)
+
+
+def localize_template_text(text: str, t: dict, element_id: str) -> str:
+    """Translate a default text of the templates in the English build.
+
+    The board content itself is never translated; only the untouched default
+    texts of the template elements are.
+    """
+    if not text or t.get("html_lang") != "en":
+        return text
+    if not is_template_element(element_id):
+        return text
+    exact = TEMPLATE_DEFAULT_TEXT_EN.get(text)
+    if exact:
+        return exact
+    for pattern, replacement in TEMPLATE_DEFAULT_PATTERNS:
+        if pattern.match(text):
+            return pattern.sub(replacement, text)
+    return text
+
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 
 
@@ -235,6 +320,12 @@ def section_title(section: dict, elements: list, t: dict, lang: str) -> str:
             break
     if candidate and not is_unnamed_title(candidate):
         return candidate
+    # A section of the template library carries its title in a free text
+    # element whose id starts with the template prefix (see templates.py).
+    if is_template_element(sec_id):
+        candidate = scan_template_section_title(section, elements)
+        if candidate:
+            return localize_template_text(candidate, t, sec_id)
     return t["unnamed_section"]
 
 
@@ -257,17 +348,37 @@ def scan_section_title(section: dict, elements: list) -> str:
     return ""
 
 
+def scan_template_section_title(section: dict, elements: list) -> str:
+    """Recover the title of a template section (the free text element of the
+    template, never a node that the user added)."""
+    x, y, w, h = section.get("bounds", [0, 0, 0, 0])
+    for el in elements:
+        if el.get("type") != "text" or el.get("containerId"):
+            continue
+        if not is_template_element(el.get("id") or ""):
+            continue
+        text = (el.get("text") or "").strip()
+        if not text:
+            continue
+        ex, ey = float(el.get("x") or 0), float(el.get("y") or 0)
+        if x <= ex <= x + w and y <= ey <= y + h:
+            return text.splitlines()[0].strip()
+    return ""
+
+
 def node_title(node: dict, t: dict) -> str:
     text = (node.get("text") or "").strip()
     if not text:
         return t["unnamed_node"]
-    return text.splitlines()[0].strip()
+    title = text.splitlines()[0].strip()
+    return localize_template_text(title, t, node.get("id") or "")
 
 
-def full_text(node: dict) -> str:
-    return " ".join(
+def full_text(node: dict, t: dict) -> str:
+    text = " ".join(
         l.strip() for l in (node.get("text") or "").splitlines() if l.strip()
     )
+    return localize_template_text(text, t, node.get("id") or "")
 
 
 def node_kind(node: dict, t: dict) -> str:
@@ -275,6 +386,19 @@ def node_kind(node: dict, t: dict) -> str:
     if key:
         return t[key]
     return node.get("type") or t["type_kind_node"]
+
+
+def node_kind_labels(node: dict) -> str:
+    """Return the type label in both supported languages.
+
+    The keyword filter must work no matter which language the reader uses, so
+    the haystack carries the Traditional Chinese label and the English label
+    at the same time.
+    """
+    key = TYPE_LABEL_KEYS.get(node.get("type"))
+    if not key:
+        return " ".join((STRINGS["zh-TW"]["type_kind_node"], STRINGS["en"]["type_kind_node"]))
+    return " ".join((STRINGS["zh-TW"][key], STRINGS["en"][key]))
 
 
 def node_body(node: dict, group_label: str, step, t: dict) -> str:
@@ -286,7 +410,7 @@ def node_body(node: dict, group_label: str, step, t: dict) -> str:
 
 def search_blob(node: dict, group_label: str, t: dict) -> str:
     """Build the lowercase haystack used by the client-side keyword filter."""
-    parts = [node_title(node, t), node_kind(node, t), group_label,
+    parts = [node_title(node, t), node_kind_labels(node), group_label,
              node.get("id", ""), str(node.get("x")), str(node.get("y"))]
     return " ".join(parts).lower()
 
@@ -351,7 +475,7 @@ def card_html(node, step, group_label, section_key, chapter_key, by_id, t) -> st
     color = color_meta(node, by_id)
     if color:
         meta_rows.append((t["meta_swatch"], color))
-    original = full_text(node)
+    original = full_text(node, t)
     if original and original != node_title(node, t):
         meta_rows.append((t["meta_fulltext"], original))
     meta_rows.append((t["meta_id"], "<code>%s</code>" % nid))
@@ -385,7 +509,7 @@ def card_html(node, step, group_label, section_key, chapter_key, by_id, t) -> st
 def row_html(node, step, group_label, section_key, chapter_key, t) -> str:
     nid = esc(node.get("id"))
     flow = str(step) if step else "—"
-    original = full_text(node)
+    original = full_text(node, t)
     name_cell = esc(node_title(node, t))
     if original and original != node_title(node, t):
         name_cell += '<br><small class="sub">%s</small>' % esc(original)

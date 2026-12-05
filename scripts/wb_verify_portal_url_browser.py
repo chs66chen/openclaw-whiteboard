@@ -110,10 +110,12 @@ async def main() -> int:
                     break
             check("白板頁已掛載（dock + canvas）(the whiteboard page is mounted: dock + canvas)", mounted)
 
+            # The dock tab is located by its i18n key, not by its label: the
+            # label depends on the language the browser currently shows.
             await evaluate(
                 session,
-                "(function(){var b=[].slice.call(document.querySelectorAll('.dock-tab'))"
-                ".filter(function(x){return x.textContent.trim()==='視角';})[0];"
+                "(function(){var b=document.querySelector("
+                ".dock-tab[data-i18n-key=\"tab.view\"]);"
                 "if(b) b.click(); return !!b;})()",
             )
             await asyncio.sleep(1.2)
@@ -122,14 +124,11 @@ async def main() -> int:
                 session,
                 "Array.prototype.slice.call("
                 "document.querySelectorAll('#wb-dock .dock-title')"
-                ").map(function(e){return e.textContent;})",
+                ").map(function(e){return e.getAttribute('data-i18n-key')||e.textContent;})",
             )
             print("  ....  dock 區塊標題 (the dock block titles):", titles)
 
-            has_section = any(
-                isinstance(t, str) and t.replace(" ", "").startswith("ControlUI")
-                for t in (titles or [])
-            )
+            has_section = "dock.portal.title" in (titles or [])
             check("視角分頁有「Control UI 入口」區塊標題 (the view tab has the Control UI entry block title)", has_section, titles)
 
             body = await evaluate(session, "document.body.innerText")
@@ -139,8 +138,8 @@ async def main() -> int:
 
             clicked = await evaluate(
                 session,
-                "(function(){var b=[].slice.call(document.querySelectorAll('button'))"
-                ".filter(function(x){return x.textContent.indexOf('複製現行入口網址')>=0;})[0];"
+                "(function(){var b=document.querySelector("
+                "button[data-i18n-key=\"dock.portal.copy\"]);"
                 "if(!b) return false; b.click(); return true;})()",
             )
             check("「複製現行入口網址」按鈕存在且可點 (the copy-current-entry-URL button exists and is clickable)", clicked)
@@ -153,11 +152,15 @@ async def main() -> int:
                 )
                 if toast:
                     break
-            check("點擊後 toast 出現（複製有回饋）(the toast appears after the click, the copy gave feedback)", bool(toast) and ("複製" in toast), "toast=" + repr(toast))
+            check("點擊後 toast 出現（複製有回饋）(the toast appears after the click, the copy gave feedback)", bool(toast), "toast=" + repr(toast))
             if EXPECT:
                 check("toast 內含現行網址 (the toast contains the current URL)", EXPECT in toast, "toast=" + repr(toast))
 
-            check("固定入口區塊仍在（既有功能未回歸）(the pinned entry block is still there, no regression of the existing feature)", "固定入口" in body)
+            has_entries = await evaluate(
+                session,
+                "!!document.querySelector('#wb-dock .dock-title[data-i18n-key=\"dock.entries.title\"]')",
+            )
+            check("固定入口區塊仍在（既有功能未回歸）(the pinned entry block is still there, no regression of the existing feature)", bool(has_entries))
         finally:
             await send("Target.closeTarget", {"targetId": tid})
 

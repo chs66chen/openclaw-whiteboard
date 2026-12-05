@@ -415,7 +415,14 @@ def save_jobs() -> None:
 _job_seq = 0
 
 
-def new_job(kind: str, prompt: str) -> Dict[str, Any]:
+def new_job(kind: str, prompt: str, prompt_en: str = "") -> Dict[str, Any]:
+    """Create a job record.
+
+    ``prompt`` holds the Traditional Chinese text and ``prompt_en`` its
+    English counterpart (the same twin-field convention as error/error_en and
+    detail/detail_en), so a persisted job never carries a mixed-language
+    string.
+    """
     global _job_seq
     _job_seq += 1
     job_id = f"job_{int(time.time() * 1000)}_{_job_seq}"
@@ -425,6 +432,7 @@ def new_job(kind: str, prompt: str) -> Dict[str, Any]:
         "status": "dispatched",
         # Keep the full prompt, so queued tasks can be restored after a restart
         "prompt": prompt,
+        "prompt_en": prompt_en,
         "created_at": now_iso(),
         "updated_at": now_iso(),
         "run_id": None,
@@ -452,10 +460,12 @@ def update_positions() -> None:
     save_jobs()
 
 
-def enqueue_task(kind: str, prompt: str, selected_ids: List[str]) -> Dict[str, Any]:
+def enqueue_task(
+    kind: str, prompt: str, selected_ids: List[str], prompt_en: str = ""
+) -> Dict[str, Any]:
     """Put a task into the whiteboard side queue (only one agent may edit the
     board at a time)."""
-    job = new_job(kind, prompt)
+    job = new_job(kind, prompt, prompt_en)
     job["status"] = "queued"
     QUEUE.append(
         {
@@ -482,7 +492,11 @@ async def pump_queue() -> Dict[str, Any]:
     task = QUEUE.pop(0)
     update_positions()
     message = compose_message(
-        task["kind"], task["prompt"], task["selected_ids"], task["task_id"]
+        task["kind"],
+        task["prompt"],
+        task["selected_ids"],
+        task["task_id"],
+        task["job"].get("prompt_en") or "",
     )
     result = await trigger_agent(message)
     if result.get("ok"):
@@ -510,7 +524,9 @@ async def pump_queue() -> Dict[str, Any]:
                 error_en=None,
                 retry_note=(
                     "Gateway 忙碌中，稍後自動重試"
-                    " / Gateway is busy, retrying automatically later"
+                ),
+                retry_note_en=(
+                    "Gateway is busy, retrying automatically later"
                 ),
             )
             update_positions()
@@ -693,8 +709,19 @@ async def trigger_agent(message: str) -> Dict[str, Any]:
 
 
 def compose_message(
-    task: str, prompt: str, selected_ids: List[str], task_id: str = ""
+    task: str,
+    prompt: str,
+    selected_ids: List[str],
+    task_id: str = "",
+    prompt_en: str = "",
 ) -> str:
+    """Build the message that is handed to the agent.
+
+    ``prompt`` holds the Traditional Chinese instruction and ``prompt_en``
+    its English counterpart (the twin-field convention of the project).  The
+    English half of the message falls back to the Chinese text when no
+    counterpart was provided.
+    """
     lines = [
         f"[Whiteboard {task}]",
         f"任務編號 task_id：{task_id}",
@@ -728,7 +755,7 @@ def compose_message(
         f"Whiteboard root directory: {DATA_DIR}",
         f"Semantic topology file (read this first): {BOARD_TOPOLOGY_FILE}",
         f"Whiteboard state file (write back to this one): {BOARD_STATE_FILE}",
-        f"User instruction: {prompt}",
+        f"User instruction: {prompt_en or prompt}",
         "Currently selected element ids: "
         + json.dumps(selected_ids, ensure_ascii=False),
         "",
@@ -778,9 +805,12 @@ def init_default_files() -> None:
             120,
             340,
             120,
-            "OpenClaw 互動白板已就緒 / OpenClaw interactive whiteboard is ready\n"
-            "框選物件後，使用下方指令列與 AI 協作 / Select an object, then use "
-            "the command bar below to collaborate with the AI",
+            # Persisted board content: the stored value stays Traditional
+            # Chinese (it is written to data/board_state.json and forwarded to
+            # Jira/Redmine, so the data format must not change). The display
+            # layer localises it.
+            "OpenClaw 互動白板已就緒\n"
+            "框選物件後，使用下方指令列與 AI 協作",
             background_color="#a5d8ff",
             stroke_color="#1971c2",
         )
@@ -1281,14 +1311,20 @@ async def submit_board_comments(request: Request, payload: CommentBatchPayload) 
         prompt = (
             f"請依序處理 comments_queue.json 中所有 status=pending 的評論（共 "
             f"{pending_count} 則），完成後把該筆評論 status 改為 done。"
-            f" / Please process all comments with status=pending in "
+        )
+        prompt_en = (
+            f"Please process all comments with status=pending in "
             f"comments_queue.json one by one ({pending_count} in total), and "
             f"set the status of each processed comment to done."
         )
-        job = enqueue_task("comment", prompt, [])
+        job = enqueue_task("comment", prompt, [], prompt_en)
         hook_result = await pump_queue()
     else:
-        job = new_job("comment", f"{pending_count} 則評論 / {pending_count} comments")
+        job = new_job(
+            "comment",
+            f"{pending_count} 則評論",
+            f"{pending_count} comments",
+        )
         update_job(job, status="pending")
     return JSONResponse(
         {
@@ -1312,13 +1348,15 @@ async def export_board_to_canvas(request: Request) -> JSONResponse:
         "請依 board_topology.json 的分區、便利貼內容與箭頭流程順序，產生一份完整、美觀、"
         "具備互動篩選功能的單頁 HTML 成果報告，寫入 "
         f"{CANVAS_OUTPUT_FILE}。寫完後請在回覆中附上預覽網址。"
-        " / Please follow the sections, the sticky note contents and the arrow "
+    )
+    prompt_en = (
+        "Please follow the sections, the sticky note contents and the arrow "
         "flow order of board_topology.json to produce a complete and "
         "beautiful single page HTML report with interactive filtering, and "
         f"write it to {CANVAS_OUTPUT_FILE}. Attach the preview URL to your "
         "reply when you are done."
     )
-    job = enqueue_task("export", prompt, [])
+    job = enqueue_task("export", prompt, [], prompt_en)
     result = await pump_queue()
     return JSONResponse({"ok": True, "status": job["status"], "job": job, "hook": result})
 
@@ -1511,7 +1549,7 @@ def _presence_list() -> List[Dict[str, Any]]:
 
 def topology_to_markdown(topology: Dict[str, Any]) -> str:
     """Turn the semantic topology into a Markdown outline (Module 6 export)."""
-    lines: List[str] = ["# 白板大綱 / Whiteboard outline", ""]
+    lines: List[str] = ["# 白板大綱", ""]
     sections = topology.get("sections") or []
     nodes = topology.get("nodes") or []
     connections = topology.get("connections") or []
@@ -1536,7 +1574,7 @@ def topology_to_markdown(topology: Dict[str, Any]) -> str:
                 lines.append(f"- {text}")
         lines.append("")
     if connections:
-        lines.append("## 連結流程 / Connection flow")
+        lines.append("## 連結流程")
         lines.append("")
         id2text = {n.get("id"): (n.get("text") or "").strip() for n in nodes}
         for conn in connections:
@@ -2471,16 +2509,16 @@ async def external_webhook(request: Request, payload: ExternalIssuePayload) -> J
     )[:200]
     url = str(issue.get("url") or issue.get("self") or "")[:500]
     body_lines = [
-        f"來源：{source} / Source: {source}",
-        f"事件：{payload.event} / Event: {payload.event}",
-        f"議題：{key} / Issue: {key}",
+        f"來源：{source}",
+        f"事件：{payload.event}",
+        f"議題：{key}",
         "",
         summary,
     ]
     if issue.get("status"):
-        body_lines.append(f"狀態：{issue['status']} / Status: {issue['status']}")
+        body_lines.append(f"狀態：{issue['status']}")
     if url:
-        body_lines.append(f"連結：{url} / Link: {url}")
+        body_lines.append(f"連結：{url}")
     thread = await run_in_threadpool(
         discussions.create_thread,
         title=f"[{source}] {summary}"[:200],

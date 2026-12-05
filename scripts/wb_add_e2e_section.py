@@ -40,16 +40,14 @@ SECTION_MIN_W = 520
 SECTION_MIN_H = 360
 
 # Board content is persisted data: the stored value stays Traditional Chinese
-# (the display layer localises it through the frontend dictionary). The
-# English counterpart is documented here next to the stored value.
+# (the display layer localises it through the frontend dictionary).
 E2E_SECTION_TITLE = {
     "text": "端到端驗收",
-    "text_en": "End-to-end acceptance",
 }
 E2E_STICKY_TEXTS = {
-    "A": {"text": "測試節點A", "text_en": "Test node A"},
-    "B": {"text": "測試節點B", "text_en": "Test node B"},
-    "C": {"text": "測試節點C", "text_en": "Test node C"},
+    "A": {"text": "測試節點A"},
+    "B": {"text": "測試節點B"},
+    "C": {"text": "測試節點C"},
 }
 TZ = timezone(timedelta(hours=8))
 

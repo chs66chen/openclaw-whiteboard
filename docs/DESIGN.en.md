@@ -70,6 +70,34 @@ switcher** in the top bar that toggles to English:
 - Source code, comments and API documentation are English; only user-facing strings are
   bilingual
 
+### Language Rule for Persisted Values
+
+**Persisted data values stay purely Traditional Chinese**; the display layer localises
+them:
+
+- "Persisted data values" are the values written into `data/board_state.json`,
+  `data/board_topology.json`, `data/jobs.json` and the other data files: element texts,
+  the elements a template generates, section titles, the welcome box text, job titles and
+  the upload error messages
+- These values must **not** be written as one mixed "Chinese / English" string:
+  `board_state.json` is forwarded to Jira / Redmine, and a mixed string changes the data
+  format and makes the board content of the downstream system read as Chinese-English
+  soup
+- The English counterpart always travels in a **twin field** (`error` / `error_en`,
+  `detail` / `detail_en`, `name` / `name_en`) or in the **frontend dictionary** (`I18N`),
+  and the display layer picks the one that matches the active language
+- Example: the template element text in `templates.py` is "優勢" (not
+  "優勢 / Strengths"); the template **names and descriptions** are not persisted board
+  content, so they ship as the twin fields `name` / `name_en` and `desc` / `desc_en`,
+  and the frontend selects one with `pickMsg()`
+- The English deliverable (`scripts/wb_build_canvas.py --lang en`) translates the
+  **untouched default texts of the template elements** in the display layer: the
+  mapping table `TEMPLATE_DEFAULT_TEXT_EN` only applies to the elements whose id starts
+  with the template prefix (`tpl_`), so a text that a user wrote is kept verbatim. A
+  board that never received a template is therefore never translated
+- The keyword haystack of the deliverable carries the type labels of **both** languages,
+  so a reader can filter with the wording of either language
+
 ## 5. File Responsibilities
 
 | File | Responsibility |

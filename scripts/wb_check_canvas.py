@@ -85,14 +85,17 @@ class Checker(HTMLParser):
                 self.errors.append("多餘結束標籤 </%s> (unexpected closing tag)" % tag)
 
 
-html_text = HTML.read_text(encoding="utf-8")
+# The HTML file to verify (the default is the generated deliverable; an
+# explicit path allows verifying an English build as well).
+html_path = Path(sys.argv[2]) if len(sys.argv) > 2 else HTML
+html_text = html_path.read_text(encoding="utf-8")
 topo_path = Path(sys.argv[1]) if len(sys.argv) > 1 else (DATA / "board_topology.json")
 topo = json.loads(topo_path.read_text(encoding="utf-8"))
 c = Checker()
 c.feed(html_text)
 c.close()
 
-print("=== 唯讀驗證 canvas_output.html (read-only verification of canvas_output.html) ===")
+print("=== 唯讀驗證 %s (read-only verification) ===" % html_path)
 print("bytes:", len(html_text.encode("utf-8")))
 print("unclosed_stack:", c.stack)
 print("parse_errors:", c.errors[:10])
@@ -101,13 +104,32 @@ print("counts: section=%d article=%d li=%d table=%d thead_th=%d th_with_scope=%d
          c.fieldsets, c.labels, c.inputs))
 print("unique_node_ids:", len(set(c.node_ids)), "total_node_elements:", len(c.node_ids))
 
+# The language of the deliverable decides which literal is expected: a
+# Chinese needle would fail on an English build (and the other way round).
+html_lang = "zh-TW"
+lang_match = re.search(r'<html\s+lang="([^"]+)"', html_text)
+if lang_match:
+    html_lang = lang_match.group(1)
+
+# The language tables are keyed by the language key used in the frontend.
+REPORT_ARIA = {
+    "zh-TW": "白板成果報告主內容",
+    "en": "Whiteboard deliverable report main content",
+}
+UNNAMED_NODE = {
+    "zh-TW": "（未命名節點）",
+    "en": "(Unnamed node)",
+}
+# The lang attribute of the deliverable ("zh-Hant-TW" or "en") maps to the
+# language key of the tables above.
+lang_key = "en" if html_lang.startswith("en") else "zh-TW"
+report_aria = REPORT_ARIA[lang_key]
+unnamed_node = UNNAMED_NODE[lang_key]
+
 markers = {
     "role=region": ['role="region"'],
     "tabindex=0": ['tabindex="0"'],
-    "aria-label": [
-        'aria-label="白板成果報告主內容"',
-        'aria-label="Whiteboard deliverable report main content"',
-    ],
+    "aria-label": ['aria-label="%s"' % report_aria],
     "status_live": ['aria-live="polite"'],
     "semantic_table": ["<table class=\"inventory\">"],
     "thead": ["<thead>"],
@@ -127,12 +149,6 @@ print("missing_markers:", missing)
 
 leftover = re.findall(r"\{\{[^}]*\}\}", html_text)
 print("unresolved_placeholders:", sorted(set(leftover))[:5])
-
-html_lang = "zh-TW"
-lang_match = re.search(r'<html\s+lang="([^"]+)"', html_text)
-if lang_match:
-    html_lang = lang_match.group(1)
-unnamed_node = "(Unnamed node)" if html_lang.startswith("en") else "（未命名節點）"
 
 names = []
 for node in topo.get("nodes", []):

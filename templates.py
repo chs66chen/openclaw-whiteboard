@@ -58,39 +58,51 @@ def _uid(prefix: str, *parts: Any) -> str:
     return f"{prefix}_{stamp}_{seq}_{salt}" + (f"_{tail}" if tail else "")
 
 
+# The catalog is API data, not persisted board content, so every entry
+# carries an English twin next to the Traditional Chinese value. The frontend
+# picks the field that matches the current language (see pickMsg() in
+# frontend/board.html).
 TEMPLATES: Dict[str, Dict[str, Any]] = {
     "swot": {
-        "name": "SWOT 分析 / SWOT analysis",
-        "desc": "四象限：優勢／劣勢／機會／威脅 / "
-                "Four quadrants: strengths/weaknesses/opportunities/threats",
+        "name": "SWOT 分析",
+        "name_en": "SWOT analysis",
+        "desc": "四象限：優勢／劣勢／機會／威脅",
+        "desc_en": "Four quadrants: strengths/weaknesses/opportunities/threats",
         "emoji": "🧭",
     },
     "kanban": {
-        "name": "看板 Kanban / Kanban board",
-        "desc": "待辦／進行中／待驗收／完成 / "
-                "To do/in progress/to be accepted/done",
+        "name": "看板 Kanban",
+        "name_en": "Kanban board",
+        "desc": "待辦／進行中／待驗收／完成",
+        "desc_en": "To do/in progress/to be accepted/done",
         "emoji": "📋",
     },
     "mindmap": {
-        "name": "心智圖 / Mind map",
-        "desc": "中心主題 + 四個分支 / A central topic and four branches",
+        "name": "心智圖",
+        "name_en": "Mind map",
+        "desc": "中心主題 + 四個分支",
+        "desc_en": "A central topic and four branches",
         "emoji": "🧠",
     },
     "journey": {
-        "name": "使用者旅程地圖 / User journey map",
-        "desc": "五階段橫向流程 / A horizontal flow of five stages",
+        "name": "使用者旅程地圖",
+        "name_en": "User journey map",
+        "desc": "五階段橫向流程",
+        "desc_en": "A horizontal flow of five stages",
         "emoji": "🚶",
     },
     "flowchart": {
-        "name": "流程圖 / Flowchart",
-        "desc": "開始 → 步驟 → 判斷 → 結束 / "
-                "Start -> step -> decision -> end",
+        "name": "流程圖",
+        "name_en": "Flowchart",
+        "desc": "開始 → 步驟 → 判斷 → 結束",
+        "desc_en": "Start -> step -> decision -> end",
         "emoji": "🔀",
     },
     "architecture": {
-        "name": "系統架構圖 / System architecture diagram",
-        "desc": "前端／後端／資料層三層 / "
-                "The frontend, the backend and the data layers",
+        "name": "系統架構圖",
+        "name_en": "System architecture diagram",
+        "desc": "前端／後端／資料層三層",
+        "desc_en": "The frontend, the backend and the data layers",
         "emoji": "🏗",
     },
 }
@@ -101,10 +113,10 @@ TEMPLATE_IDS = list(TEMPLATES.keys())
 def _swot(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     quads = [
-        ("優勢 / Strengths", 0, 0, "#b2f2bb"),
-        ("劣勢 / Weaknesses", 1, 0, "#ffc9c9"),
-        ("機會 / Opportunities", 0, 1, "#a5d8ff"),
-        ("威脅 / Threats", 1, 1, "#ffec99"),
+        ("優勢", 0, 0, "#b2f2bb"),
+        ("劣勢", 1, 0, "#ffc9c9"),
+        ("機會", 0, 1, "#a5d8ff"),
+        ("威脅", 1, 1, "#ffec99"),
     ]
     for title, col, row, color in quads:
         x = ox + col * 560
@@ -118,7 +130,7 @@ def _swot(ox: float, oy: float) -> List[Dict[str, Any]]:
             els.extend(
                 make_sticky(
                     bid, nid, x + 30, y + 70 + i * 96, 460, 80,
-                    f"點擊寫入第 {i + 1} 點 / Click to write the point {i + 1}",
+                    f"點擊寫入第 {i + 1} 點",
                     color=color,
                 )
             )
@@ -128,8 +140,8 @@ def _swot(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _kanban(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     cols = [
-        ("待辦 / To do", "#e9ecef"), ("進行中 / In progress", "#a5d8ff"),
-        ("待驗收 / To be accepted", "#ffec99"), ("完成 / Done", "#b2f2bb"),
+        ("待辦", "#e9ecef"), ("進行中", "#a5d8ff"),
+        ("待驗收", "#ffec99"), ("完成", "#b2f2bb"),
     ]
     for i, (title, color) in enumerate(cols):
         x = ox + i * 340
@@ -142,7 +154,7 @@ def _kanban(ox: float, oy: float) -> List[Dict[str, Any]]:
             els.extend(
                 make_box_with_text(
                     bid, nid, x + 20, oy + 70 + j * 140, 260, 110,
-                    f"卡片 {j + 1} / Card {j + 1}", background_color=color,
+                    f"卡片 {j + 1}", background_color=color,
                 )
             )
     return els
@@ -154,14 +166,14 @@ def _mindmap(ox: float, oy: float) -> List[Dict[str, Any]]:
     ctid = _uid("tpl_mm_centert")
     els.extend(
         make_box_with_text(
-            cid, ctid, ox + 360, oy + 220, 240, 100, "中心主題 / Central topic"
+            cid, ctid, ox + 360, oy + 220, 240, 100, "中心主題"
         )
     )
     branches = [
-        "分支 A / Branch A",
-        "分支 B / Branch B",
-        "分支 C / Branch C",
-        "分支 D / Branch D",
+        "分支 A",
+        "分支 B",
+        "分支 C",
+        "分支 D",
     ]
     for i, label in enumerate(branches):
         bx = ox + (860 if i % 2 == 0 else 0)
@@ -182,9 +194,9 @@ def _mindmap(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _journey(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     stages = [
-        ("認知 / Awareness", "#e9ecef"), ("考慮 / Consideration", "#a5d8ff"),
-        ("購買 / Purchase", "#ffec99"),
-        ("使用 / Usage", "#b2f2bb"), ("推薦 / Advocacy", "#d0bfff"),
+        ("認知", "#e9ecef"), ("考慮", "#a5d8ff"),
+        ("購買", "#ffec99"),
+        ("使用", "#b2f2bb"), ("推薦", "#d0bfff"),
     ]
     for i, (title, color) in enumerate(stages):
         x = ox + i * 320
@@ -197,7 +209,7 @@ def _journey(ox: float, oy: float) -> List[Dict[str, Any]]:
             els.extend(
                 make_box_with_text(
                     cid, ctid, x, oy + 160 + j * 110, 260, 90,
-                    f"情緒 / 行為 {j + 1} / Emotion or behaviour {j + 1}",
+                    f"情緒 / 行為 {j + 1}",
                     background_color="#ffffff",
                 )
             )
@@ -210,11 +222,11 @@ def _journey(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _flowchart(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     nodes = [
-        ("開始 / Start", "#b2f2bb", "ellipse"),
-        ("步驟 1 / Step 1", "#a5d8ff", "rectangle"),
-        ("判斷？ / Decision?", "#ffec99", "diamond"),
-        ("步驟 2 / Step 2", "#a5d8ff", "rectangle"),
-        ("結束 / End", "#ffc9c9", "ellipse"),
+        ("開始", "#b2f2bb", "ellipse"),
+        ("步驟 1", "#a5d8ff", "rectangle"),
+        ("判斷？", "#ffec99", "diamond"),
+        ("步驟 2", "#a5d8ff", "rectangle"),
+        ("結束", "#ffc9c9", "ellipse"),
     ]
     ids: List[str] = []
     for i, (label, color, shape) in enumerate(nodes):
@@ -248,9 +260,9 @@ def _flowchart(ox: float, oy: float) -> List[Dict[str, Any]]:
 def _architecture(ox: float, oy: float) -> List[Dict[str, Any]]:
     els: List[Dict[str, Any]] = []
     layers = [
-        ("前端層 / Frontend layer", ["Web App", "行動端 / Mobile", "桌面殼 / Desktop shell"]),
-        ("後端層 / Backend layer", ["API Gateway", "應用服務 / Application service", "任務排程 / Task scheduler"]),
-        ("資料層 / Data layer", ["PostgreSQL", "快取 / Cache", "物件儲存 / Object storage"]),
+        ("前端層", ["Web App", "行動端", "桌面殼"]),
+        ("後端層", ["API Gateway", "應用服務", "任務排程"]),
+        ("資料層", ["PostgreSQL", "快取", "物件儲存"]),
     ]
     for li, (title, comps) in enumerate(layers):
         y = oy + li * 300
@@ -288,7 +300,14 @@ def template_catalog() -> List[Dict[str, Any]]:
     """The catalog of the templates (for the template panel of the
     frontend)."""
     return [
-        {"id": tid, "name": meta["name"], "desc": meta["desc"], "emoji": meta["emoji"]}
+        {
+            "id": tid,
+            "name": meta["name"],
+            "name_en": meta["name_en"],
+            "desc": meta["desc"],
+            "desc_en": meta["desc_en"],
+            "emoji": meta["emoji"],
+        }
         for tid, meta in TEMPLATES.items()
     ]
 

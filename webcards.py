@@ -264,7 +264,9 @@ async def fetch_link_card(url: str) -> Dict[str, Any]:
         except Exception:  # noqa: BLE001
             image_data_url = None
             image_mime = None
-        meta["title"] = meta.get("title") or f"YouTube 影片 {youtube_id} / YouTube video {youtube_id}"
+        # Persisted board content: the stored value stays Traditional Chinese;
+        # the display layer localises it.
+        meta["title"] = meta.get("title") or f"YouTube 影片 {youtube_id}"
     return {
         "url": safe,
         "final_url": final_url,

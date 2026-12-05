@@ -38,10 +38,9 @@ PNG = (
 
 # The text used for the imported element; the same constant is checked below.
 # It is board content (persisted data), so the stored value stays Traditional
-# Chinese; the English counterpart is documented next to it.
+# Chinese.
 NATIVE_TEXT = {
     "text": "瀏覽器匯入測試",
-    "text_en": "Browser import test",
 }
 
 ok = True

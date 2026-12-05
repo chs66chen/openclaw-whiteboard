@@ -442,6 +442,7 @@ var I18N = {
     "toast.excalidrawExportFailed": "原生檔匯出失敗",
     "toast.excalidrawDone": "已匯出 .excalidraw（可直接用 Excalidraw 開啟）",
     "toast.excalidrawImported": "已匯入 {n} 個元素（既有內容保留）",
+    "toast.fileErrors": "部分檔案未上傳：{detail}",
     "toast.importFailed": "匯入失敗：{detail}",
     "toast.importNoServer": "匯入失敗：無法連線伺服器",
     "toast.fileTooLarge": "檔案超過 20 MB 上限",
@@ -708,6 +709,7 @@ var I18N = {
     "toast.excalidrawExportFailed": "Native file export failed",
     "toast.excalidrawDone": ".excalidraw exported (you can open it directly in Excalidraw)",
     "toast.excalidrawImported": "Imported {n} elements (existing content kept)",
+    "toast.fileErrors": "Some files were not uploaded: {detail}",
     "toast.importFailed": "Import failed: {detail}",
     "toast.importNoServer": "Import failed: cannot reach the server",
     "toast.fileTooLarge": "The file exceeds the 20 MB limit",
@@ -941,6 +943,19 @@ function readStoredLang() {
 }
 
 // Backend error messages: the wire format is primarily Chinese, with English in the "_en" twin field.
+// The file errors arrive as a list of bilingual pairs ("error" plus
+// "error_en"); join them into a single line for the toast.
+function fileErrorText(errors) {
+  if (!errors || !errors.length) { return ""; }
+  var parts = [];
+  for (var i = 0; i < errors.length; i++) {
+    var e = errors[i];
+    if (!e || typeof e !== "object") { continue; }
+    parts.push(pickMsg(e, "error") || e.error || "");
+  }
+  return parts.filter(Boolean).join("; ");
+}
+
 function pickMsg(obj, base) {
   if (!obj || typeof obj !== "object") { return ""; }
   var zh = obj[base];
@@ -1519,7 +1534,13 @@ function WhiteboardApp() {
   var [prompt, setPrompt] = useState("");
   var [queue, setQueue] = useState([]);
   var [revision, setRevision] = useState(0);
-  var [statusMsg, setStatusMsg] = useState(t("status.connected"));
+  // The status line stores the message key (and its variables), not the
+  // translated string: switching the language must re-translate whatever is
+  // currently displayed, so the key has to survive the translation.
+  var [statusState, setStatusState] = useState({ key: "status.connected", vars: null });
+  var setStatusMsg = function (key, vars) {
+    setStatusState({ key: key, vars: vars || null });
+  };
   var [langState, setLangState] = useState(I18N_LANG);
   var [busy, setBusy] = useState(false);
   var [failed, setFailed] = useState(false);
@@ -1702,7 +1723,7 @@ function WhiteboardApp() {
           // The server has content but the local scene is empty → the load failed.
           // At that moment the guard must never be released: once it is, the empty scene is synced back and overwrites the server content.
           loadFailedRef.current = true;
-          setStatusMsg(t("status.loadFailed"));
+          setStatusMsg("status.loadFailed");
           flash(t("toast.loadFailed"));
           return;
         }
@@ -1713,7 +1734,7 @@ function WhiteboardApp() {
       // Connection failure (server restarting, network interrupted…): keep the guard and disable automatic sync.
       loadCompleted.current = true;
       loadFailedRef.current = true;
-      setStatusMsg(t("status.loadFailed"));
+      setStatusMsg("status.loadFailed");
       flash(t("toast.loadFailedNoServer"));
       throw err;
     });
@@ -1745,24 +1766,24 @@ function WhiteboardApp() {
           // the user's local changes that have not been sent yet are silently wiped, and lastKnownRevision has already been updated,
           // so pressing "overwrite with local content" later overwrites the remote with an already-overwritten scene (equivalent to overwriting nothing).
           if (conflictRef.current) {
-            setStatusMsg(t("status.conflictRemote"));
+            setStatusMsg("status.conflictRemote");
             return;
           }
           // When the user has already chosen "overwrite with local content" but the overwrite has not been sent yet,
           // if SSE applies the remote scene at that moment it will wipe out the local content just captured.
           if (forcePending.current) {
-            setStatusMsg(t("status.overwriting"));
+            setStatusMsg("status.overwriting");
             return;
           }
           API.state().then(function (data) {
             // The continuation must check once more: if the 409 happened during the API.state() round trip,
             // the guard at the sync point cannot stop it, and the remote scene is still applied, wiping the unsent local changes.
             if (conflictRef.current) {
-              setStatusMsg(t("status.conflictRemote"));
+              setStatusMsg("status.conflictRemote");
               return;
             }
             if (forcePending.current) {
-              setStatusMsg(t("status.overwriting"));
+              setStatusMsg("status.overwriting");
               return;
             }
             var rev = data.revision || 0;
@@ -1771,7 +1792,7 @@ function WhiteboardApp() {
             setRevision(rev);
             setBusy(false);
             setFailed(false);
-            setStatusMsg(t("status.aiUpdated"));
+            setStatusMsg("status.aiUpdated");
             applyRemoteScene(excalidrawAPI.current, data);
           });
         } else if (payload.event === "discussions_updated") {
@@ -1792,7 +1813,7 @@ function WhiteboardApp() {
           setBusy(false);
           setFailed(false);
           setCanvasReady(true);
-          setStatusMsg(t("status.canvasReady"));
+          setStatusMsg("status.canvasReady");
           if (pendingSync.current) {
             pendingSync.current = false;
             window.open("/canvas", "_blank");
@@ -1804,7 +1825,7 @@ function WhiteboardApp() {
         if (closed) { return; }
         attempt += 1;
         var delay = Math.min(15000, 800 * Math.pow(2, Math.min(attempt, 4)));
-        setStatusMsg(t("status.disconnected", { sec: Math.round(delay / 1000) }));
+        setStatusMsg("status.disconnected", { sec: Math.round(delay / 1000) });
         timer = window.setTimeout(connect, delay);
       };
     }
@@ -1864,7 +1885,7 @@ function WhiteboardApp() {
             setRevision(remoteRev);
           }
           setConflict({ revision: remoteRev });
-          setStatusMsg(t("status.contentConflict"));
+          setStatusMsg("status.contentConflict");
           flash(t("toast.conflictRemote"));
           return;
         }
@@ -1892,6 +1913,12 @@ function WhiteboardApp() {
               t("toast.merged", { added: added, updated: updated })
             );
             loadState();
+          }
+          var fileErrors = (res.body.file_stats || {}).file_errors;
+          var fileErrorLine = fileErrorText(fileErrors);
+          if (fileErrorLine) {
+            // The rejected files would otherwise disappear silently.
+            flash(t("toast.fileErrors", { detail: fileErrorLine }));
           }
         }
         forcePending.current = false;
@@ -1931,18 +1958,18 @@ function WhiteboardApp() {
     var body = { prompt: text, selectedIds: selectedIds };
     setBusy(true);
     setFailed(false);
-    setStatusMsg(t("status.thinking"));
+    setStatusMsg("status.thinking");
     return API.ask(body).then(function (res) {
       if (res.status >= 400 || !res.body || res.body.ok === false) {
         setBusy(false);
         setFailed(true);
-        setStatusMsg(t("status.askFailed"));
+        setStatusMsg("status.askFailed");
         flash(t("toast.askFailed", { detail: pickMsg(res.body, "error") || pickMsg(res.body, "detail") || JSON.stringify(res.body || {}).slice(0, 200) }));
       } else if (res.body.status === "queued") {
         var pos = (res.body.job && res.body.job.queue_position) || 1;
-        setStatusMsg(t("status.queued", { pos: pos }));
+        setStatusMsg("status.queued", { pos: pos });
       } else {
-        setStatusMsg(t("status.sent"));
+        setStatusMsg("status.sent");
       }
       return res;
     });
@@ -1970,15 +1997,15 @@ function WhiteboardApp() {
     var batch = queue.slice();
     setQueue([]);
     setBusy(true);
-    setStatusMsg(t("status.commentSending"));
+    setStatusMsg("status.commentSending");
     API.comment({ comments: batch, executeNow: true }).then(function (res) {
       if (res.status >= 400) {
         setBusy(false);
         setFailed(true);
-        setStatusMsg(t("status.commentFailed"));
+        setStatusMsg("status.commentFailed");
         flash(t("toast.commentFailed"));
       } else {
-        setStatusMsg(t("status.commentsSent", { n: batch.length }));
+        setStatusMsg("status.commentsSent", { n: batch.length });
       }
     });
   }, [queue, flash]);
@@ -1986,14 +2013,14 @@ function WhiteboardApp() {
   var handleExport = useCallback(function () {
     setBusy(true);
     setFailed(false);
-    setStatusMsg(t("status.toProduct"));
+    setStatusMsg("status.toProduct");
     pendingSync.current = true;
     API.exportCanvas().then(function (res) {
       if (res.status >= 400) {
         pendingSync.current = false;
         setBusy(false);
         setFailed(true);
-        setStatusMsg(t("status.toProductFailed"));
+        setStatusMsg("status.toProductFailed");
         flash(t("toast.toProductFailed"));
       }
     });
@@ -2008,7 +2035,7 @@ function WhiteboardApp() {
     conflictRef.current = false;
     setConflict(null);
     loadState().then(function () {
-      setStatusMsg(t("status.reloaded"));
+      setStatusMsg("status.reloaded");
     });
   }, [loadState]);
 
@@ -2023,7 +2050,7 @@ function WhiteboardApp() {
     });
     conflictRef.current = false;
     setConflict(null);
-    setStatusMsg(t("status.overwriting"));
+    setStatusMsg("status.overwriting");
     forcePending.current = true;
     scheduleSync(scene, appState, selected, true);
   }, [scheduleSync]);
@@ -2280,6 +2307,11 @@ function WhiteboardApp() {
           return;
         }
         flash(t("toast.excalidrawImported", { n: res.body.imported }));
+        var importFileErrorLine = fileErrorText(res.body.file_errors);
+        if (importFileErrorLine) {
+          // The rejected files would otherwise disappear silently.
+          flash(t("toast.fileErrors", { detail: importFileErrorLine }));
+        }
         loadState();
       }).catch(function () {
         setBusy(false);
@@ -2925,7 +2957,12 @@ function WhiteboardApp() {
           h("p", { className: "dock-note" },
             t("dock.collab.note", { n: presences.length }))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, t("dock.entries.title")),
+          h("h3", {
+            className: "dock-title",
+            // The i18n key lets the verification scripts find the block
+            // without depending on the current language.
+            "data-i18n-key": "dock.entries.title"
+          }, t("dock.entries.title")),
           h("p", { className: "dock-note" },
             t("dock.entries.note")),
           h("div", { className: "dock-row" },
@@ -2941,7 +2978,12 @@ function WhiteboardApp() {
           h("p", { className: "dock-note" },
             fixedEntries().map(function (e) { return e.url; }).join("　"))),
         h("div", { className: "dock-section" },
-          h("h3", { className: "dock-title" }, t("dock.portal.title")),
+          h("h3", {
+            className: "dock-title",
+            // The i18n key lets the verification scripts find the block
+            // without depending on the current language.
+            "data-i18n-key": "dock.portal.title"
+          }, t("dock.portal.title")),
           h("p", { className: "dock-note" },
             t("dock.portal.note")),
           portalUrl
@@ -2949,6 +2991,9 @@ function WhiteboardApp() {
                 h("div", { className: "dock-row" },
                   h("button", {
                     type: "button", className: "btn",
+                    // The i18n key lets the verification scripts find the
+                    // button without depending on the current language.
+                    "data-i18n-key": "dock.portal.copy",
                     title: t("dock.entries.copyTitle", { url: portalUrl.url }),
                     onClick: function () { handleCopyEntry(portalUrl.url); }
                   }, t("dock.portal.copy")),
@@ -2974,8 +3019,8 @@ function WhiteboardApp() {
                 onClick: function () { handleInsertTemplate(tpl); }
               },
                 h("span", { className: "tpl-emoji", "aria-hidden": "true" }, tpl.emoji),
-                h("span", { className: "tpl-name" }, tpl.name),
-                h("span", { className: "tpl-desc" }, tpl.desc));
+                h("span", { className: "tpl-name" }, pickMsg(tpl, "name") || tpl.name),
+                h("span", { className: "tpl-desc" }, pickMsg(tpl, "desc") || tpl.desc));
             })),
           h("p", { className: "dock-note" }, t("dock.templates.note"))),
         h("div", { className: "dock-section" },
@@ -3289,7 +3334,7 @@ function WhiteboardApp() {
     h("div", { className: "topbar" },
       h("span", { className: "status" },
         h("span", { className: "dot" + (busy ? " busy" : "") + (failed ? " error" : ""), "aria-hidden": "true" }),
-        h("span", { className: "status-text", role: "status", "aria-live": "polite" }, statusMsg)
+        h("span", { className: "status-text", role: "status", "aria-live": "polite" }, t(statusState.key, statusState.vars))
       ),
       h("span", { className: "spacer" }),
       h("span", { className: "chip", title: t("topbar.revTitle") }, "rev " + revision),
@@ -3336,6 +3381,9 @@ function WhiteboardApp() {
         dockTabs.map(function (t) {
           return h("button", {
             key: t.id, type: "button", className: "dock-tab", role: "tab",
+            // The i18n key lets the verification scripts find the tab without
+            // depending on the language the browser is currently showing.
+            "data-i18n-key": "tab." + t.id,
             "aria-selected": dockTab === t.id ? "true" : "false",
             onClick: function () { setDockTab(t.id); }
           }, t.label);

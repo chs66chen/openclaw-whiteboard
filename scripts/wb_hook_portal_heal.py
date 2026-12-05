@@ -34,11 +34,9 @@ WHITEBOARD_ENV = pathlib.Path.home() / ".config" / "openclaw" / "whiteboard.env"
 PORT = 18790
 WPATH = "/board"
 # The Portal title is an external identifier: the stored value stays as it is
-# (the Control UI entry is labelled by the frontend). The English counterpart
-# is documented next to it.
+# (the Control UI entry is labelled by the frontend).
 TITLE = {
     "title": "OpenClaw 互動白板",
-    "title_en": "OpenClaw Interactive Whiteboard",
 }
 # Landing file for the current entry URL: the Portal hostname/port/token
 # change on every reopen and the Gateway does not persist them (measured: no
