@@ -6,6 +6,7 @@ It only binds to 127.0.0.1.
 import functools
 import http.server
 import socketserver
+from pathlib import Path
 
 DIR = str(Path(__file__).resolve().parent.parent / "data")
 PORT = 18901

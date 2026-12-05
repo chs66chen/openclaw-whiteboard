@@ -46,7 +46,7 @@ TITLE = {
 # truth for the "current entry URL"; both the whiteboard backend and the
 # frontend read it.
 URL_FILE = pathlib.Path(
-    str(Path(__file__).resolve().parent.parent / "data" / "portal_url.json")
+    str(pathlib.Path(__file__).resolve().parent.parent / "data" / "portal_url.json")
 )
 
 
