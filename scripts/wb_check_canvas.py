@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wb_build_canvas import (  # noqa: E402
     STRINGS,
+    build_chains,
     is_template_element,
     localize_template_text,
 )
@@ -84,18 +85,25 @@ class Checker(HTMLParser):
             self._chapter_key = a.get("data-chapter-key") or ""
         if tag == "h2" and (a.get("id") or "").startswith("chapter-"):
             self._in_chapter_title = True
+            if self._chapter_key is not None:
+                self.chapter_titles.setdefault(self._chapter_key, "")
         if tag not in VOID:
             self.stack.append(tag)
 
     def handle_data(self, data):
-        if self._in_chapter_title and data.strip():
-            self.chapter_titles[self._chapter_key or ""] = data.strip()
-            self._in_chapter_title = False
+        if self._in_chapter_title and self._chapter_key is not None:
+            self.chapter_titles[self._chapter_key] = (
+                self.chapter_titles.get(self._chapter_key, "") + data
+            )
 
     def handle_endtag(self, tag):
         if tag in VOID:
             return
-        if tag == "h2":
+        if tag == "h2" and self._in_chapter_title:
+            if self._chapter_key is not None:
+                self.chapter_titles[self._chapter_key] = self.chapter_titles.get(
+                    self._chapter_key, ""
+                ).strip()
             self._in_chapter_title = False
         if not self.stack:
             self.errors.append("多餘結束標籤 </%s> (unexpected closing tag)" % tag)
@@ -195,26 +203,38 @@ for section in topo.get("sections", []):
     )
 print("section_titles_in_html:", [t for t in sec_titles if t and t in html_text])
 
-# Every section that holds at least one node must have a chapter in the
-# deliverable, and the heading of that chapter must not be empty. The title of
+# Every section that renders at least one non-chain node (under the same
+# first-match section assignment as the builder) must have a chapter in the
+# deliverable, and the heading of that chapter must not be empty.  The title of
 # a template section is a default text of the template library, so the English
 # build has to show the English one (a Chinese heading would mean that a
 # Chinese default text leaked into the English deliverable).
-def _nodes_in_section(section):
-    x, y, w, h = section.get("bounds", [0, 0, 0, 0])
-    for node in topo.get("nodes", []):
-        nx, ny = node.get("x", 0), node.get("y", 0)
-        if x <= nx <= x + w and y <= ny <= y + h:
-            return True
-    return False
+_sections = topo.get("sections") or []
+_nodes = topo.get("nodes") or []
+_connections = topo.get("connections") or []
+_used = {nid for chain in build_chains(_nodes, _connections) for nid in chain}
+
+
+def _section_of(node):
+    for sec in _sections:
+        x, y, w, h = sec.get("bounds", [0, 0, 0, 0])
+        if x <= node.get("x", 0) <= x + w and y <= node.get("y", 0) <= y + h:
+            return sec
+    return None
 
 
 missing_chapters = []
 empty_chapters = []
 chinese_template_titles = []
-for section in topo.get("sections", []):
+for section in _sections:
     key = section.get("id") or ""
-    if not key or not _nodes_in_section(section):
+    if not key:
+        continue
+    has_items = any(
+        n.get("id") not in _used and _section_of(n) is section
+        for n in _nodes
+    )
+    if not has_items:
         continue
     title = c.chapter_titles.get(key)
     if title is None:
@@ -230,6 +250,10 @@ print("missing_chapters:", missing_chapters)
 print("empty_chapter_titles:", empty_chapters)
 print("chinese_template_chapter_titles:", chinese_template_titles)
 print("revision_in_html:", ("revision %s" % topo.get("revision")) in html_text or str(topo.get("revision")) in html_text)
-print("ok:", not c.stack and not c.errors and not missing and not leftover
-      and not missing_names and not missing_chapters and not empty_chapters
-      and not chinese_template_titles)
+ok = (
+    not c.stack and not c.errors and not missing and not leftover
+    and not missing_names and not missing_chapters and not empty_chapters
+    and not chinese_template_titles
+)
+print("ok:", ok)
+sys.exit(0 if ok else 1)

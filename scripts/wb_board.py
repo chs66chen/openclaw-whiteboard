@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Shared whiteboard file helpers: atomic writes + topology rebuild.
 
-The rebuild rules are kept identical to ``server.rebuild_topology``.
+The element field layout matches ``server.rebuild_topology`` (without the
+free-text section title claim pass).
 """
 from __future__ import annotations
 
@@ -49,8 +50,8 @@ def write_json_atomic(path: Path, data: Any) -> None:
 def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str, Any]:
     """Rebuild the semantic topology file.
 
-    The element field rules are kept identical to
-    ``server.rebuild_topology``.
+    The element field layout matches ``server.rebuild_topology`` (without the
+    free-text section title claim pass).
     """
     from elements import STICKY_COLORS, container_text_map
 

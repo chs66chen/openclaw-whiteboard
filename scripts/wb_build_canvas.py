@@ -304,6 +304,15 @@ def read_json(path: Path, default):
 def section_title(section: dict, elements: list, t: dict, lang: str) -> str:
     title = (section.get("title") or "").strip()
     unnamed = is_unnamed_title(title)
+    sec_id = section.get("id") or ""
+    # In the production pipeline, server.rebuild_topology claims the
+    # template's own Chinese title element as section["title"].  When that
+    # happens on a template section in the English build, translate the
+    # untouched template title; any user-authored title stays verbatim.
+    if lang == "en" and is_template_element(sec_id):
+        template_title = scan_template_section_title(section, elements)
+        if template_title and (unnamed or not title or title == template_title):
+            return localize_template_text(template_title, t, sec_id)
     # A real title is always kept verbatim (it is board content).
     if title and not unnamed:
         return title

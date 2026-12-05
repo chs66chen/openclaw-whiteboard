@@ -975,3 +975,246 @@ def test_the_english_twins_of_the_backend_never_contain_chinese():
     assert not offenders, (
         "the English twins of server.py must not contain Chinese: %r" % offenders
     )
+
+
+def _import_server():
+    os.environ.setdefault("WHITEBOARD_TOKEN", "unit-test-token")
+    os.environ.setdefault("OPENCLAW_HOOKS_TOKEN", "unit-test-hook-token")
+    import server  # noqa: E402
+    return server
+
+
+def test_production_topology_english_deliverable_translates_template_sections_and_keeps_markdown(tmp_path):
+    """The production pipeline (server.rebuild_topology) claims the template's
+    own title for section["title"].  The English deliverable must still
+    translate those untouched template section titles while keeping every
+    Markdown block element verbatim in nodes."""
+    import json
+    import subprocess
+
+    server = _import_server()
+    markdown = templates.markdown_to_elements("# 使用者標題\n卡片 1\n開始", 10, 10, 300)
+    swot = templates.build_template("swot", 0, 0)
+    state = {"revision": 2, "elements": markdown + swot}
+    topo = server.rebuild_topology(state, [])
+
+    # 1. Production topology keeps pure Chinese section titles and excludes
+    #    the Markdown heading from section title claiming.
+    sec_titles = [s["title"] for s in topo["sections"]]
+    assert sec_titles == ["優勢", "劣勢", "機會", "威脅"], sec_titles
+    node_texts = [n["text"] for n in topo["nodes"]]
+    assert "使用者標題" in node_texts, "the Markdown heading must remain in nodes"
+
+    state_path = tmp_path / "board_state.json"
+    topo_path = tmp_path / "board_topology.json"
+    en_path = tmp_path / "prod_en.html"
+    zh_path = tmp_path / "prod_zh.html"
+    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    topo_path.write_text(json.dumps(topo, ensure_ascii=False), encoding="utf-8")
+
+    # 2. English deliverable: template chapter headings become English; user
+    #    Markdown text stays verbatim; checker passes with rc=0.
+    res_en = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_build_canvas.py"),
+         "--topology", str(topo_path), "--state", str(state_path),
+         "--lang", "en", "--out", str(en_path)],
+        capture_output=True, text=True,
+    )
+    assert res_en.returncode == 0, res_en.stdout + res_en.stderr
+    en_html = en_path.read_text(encoding="utf-8")
+    headings_en = re.findall(r'<h2 id="chapter-(?!inventory")[^"]*">([^<]*)</h2>', en_html)
+    assert headings_en == ["Strengths", "Weaknesses", "Opportunities", "Threats"], headings_en
+    for word in ("使用者標題", "卡片 1", "開始"):
+        assert word in en_html, "user Markdown word %r must stay verbatim" % word
+    assert "Card 1" not in en_html
+    assert ">Start<" not in en_html
+
+    chk_en = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(en_path)],
+        capture_output=True, text=True,
+    )
+    assert chk_en.returncode == 0, chk_en.stdout + chk_en.stderr
+    assert "ok: True" in chk_en.stdout
+    assert "chinese_template_chapter_titles: []" in chk_en.stdout
+
+    # 3. Traditional Chinese deliverable stays pure Chinese.
+    res_zh = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_build_canvas.py"),
+         "--topology", str(topo_path), "--state", str(state_path),
+         "--lang", "zh-TW", "--out", str(zh_path)],
+        capture_output=True, text=True,
+    )
+    assert res_zh.returncode == 0, res_zh.stdout + res_zh.stderr
+    zh_html = zh_path.read_text(encoding="utf-8")
+    headings_zh = re.findall(r'<h2 id="chapter-(?!inventory")[^"]*">([^<]*)</h2>', zh_html)
+    assert headings_zh == ["優勢", "劣勢", "機會", "威脅"], headings_zh
+
+    chk_zh = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(zh_path)],
+        capture_output=True, text=True,
+    )
+    assert chk_zh.returncode == 0, chk_zh.stdout + chk_zh.stderr
+    assert "ok: True" in chk_zh.stdout
+
+
+def test_english_deliverable_keeps_user_custom_title_in_template_section(tmp_path):
+    """If the user placed a free-text title inside a template section that wins
+    the production claim over the template's own title, the English build
+    must keep that user title verbatim (never translate it even if it matches
+    a template word like '開始')."""
+    import json
+    import subprocess
+
+    server = _import_server()
+    swot = templates.build_template("swot", 0, 0)
+    custom_title = {
+        "id": "user_sec_title_1",
+        "type": "text",
+        "x": 24,
+        "y": 4,
+        "width": 120,
+        "height": 28,
+        "text": "開始",
+    }
+    state = {"revision": 3, "elements": [custom_title] + swot}
+    topo = server.rebuild_topology(state, [])
+    assert topo["sections"][0]["title"] == "開始"
+
+    state_path = tmp_path / "board_state.json"
+    topo_path = tmp_path / "board_topology.json"
+    en_path = tmp_path / "custom_en.html"
+    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    topo_path.write_text(json.dumps(topo, ensure_ascii=False), encoding="utf-8")
+
+    res = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_build_canvas.py"),
+         "--topology", str(topo_path), "--state", str(state_path),
+         "--lang", "en", "--out", str(en_path)],
+        capture_output=True, text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    headings = re.findall(
+        r'<h2 id="chapter-(?!inventory")[^"]*">([^<]*)</h2>',
+        en_path.read_text(encoding="utf-8"),
+    )
+    assert headings == ["開始", "Weaknesses", "Opportunities", "Threats"], headings
+
+
+def test_deliverable_checker_catches_defects_and_ignores_chain_or_overlap_sections(tmp_path):
+    """wb_check_canvas.py must fail (exit 1) when a chapter is missing, has an
+    empty heading, or leaks a Chinese template title into the English build;
+    and must not false-positive when a section's nodes are consumed by a flow
+    chain or claimed by an earlier overlapping section."""
+    import json
+    import subprocess
+
+    server = _import_server()
+    swot = templates.build_template("swot", 0, 0)
+    state = {"revision": 4, "elements": swot}
+    topo = server.rebuild_topology(state, [])
+    state_path = tmp_path / "state.json"
+    topo_path = tmp_path / "topo.json"
+    en_path = tmp_path / "en.html"
+    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    topo_path.write_text(json.dumps(topo, ensure_ascii=False), encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_build_canvas.py"),
+         "--topology", str(topo_path), "--state", str(state_path),
+         "--lang", "en", "--out", str(en_path)],
+        check=True, capture_output=True, text=True,
+    )
+    good_html = en_path.read_text(encoding="utf-8")
+    first_sec_id = topo["sections"][0]["id"]
+    second_sec_id = topo["sections"][1]["id"]
+
+    # Mutation 1: Chinese template title in EN build
+    bad_cn = tmp_path / "bad_cn.html"
+    bad_cn.write_text(
+        good_html.replace(f'<h2 id="chapter-{first_sec_id}">Strengths</h2>',
+                          f'<h2 id="chapter-{first_sec_id}">優勢</h2>'),
+        encoding="utf-8",
+    )
+    r1 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(bad_cn)],
+        capture_output=True, text=True,
+    )
+    assert r1.returncode == 1
+    assert "ok: False" in r1.stdout
+    assert first_sec_id in r1.stdout and "優勢" in r1.stdout
+
+    # Mutation 2: empty chapter title
+    bad_empty = tmp_path / "bad_empty.html"
+    bad_empty.write_text(
+        good_html.replace(f'<h2 id="chapter-{second_sec_id}">Weaknesses</h2>',
+                          f'<h2 id="chapter-{second_sec_id}">   </h2>'),
+        encoding="utf-8",
+    )
+    r2 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(bad_empty)],
+        capture_output=True, text=True,
+    )
+    assert r2.returncode == 1
+    assert "ok: False" in r2.stdout
+    assert f"empty_chapter_titles: ['{second_sec_id}']" in r2.stdout
+
+    # Mutation 3: missing chapter
+    bad_missing = tmp_path / "bad_missing.html"
+    bad_missing.write_text(
+        re.sub(
+            rf'<section class="chapter" data-chapter-key="{re.escape(first_sec_id)}".*?</section>',
+            "", good_html, flags=re.S,
+        ),
+        encoding="utf-8",
+    )
+    r3 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(bad_missing)],
+        capture_output=True, text=True,
+    )
+    assert r3.returncode == 1
+    assert "ok: False" in r3.stdout
+    assert f"missing_chapters: ['{first_sec_id}']" in r3.stdout
+
+    # Positive check: section whose nodes are all consumed by a flow chain,
+    # plus an overlapping section whose node belongs to an earlier section.
+    chain_topo = {
+        "revision": 5,
+        "updated_at": "2026-12-06T00:00:00+08:00",
+        "sections": [
+            {"id": "sec_chain_only", "title": "純流程區", "bounds": [0, 0, 600, 400]},
+            {"id": "sec_first", "title": "先來區", "bounds": [700, 0, 600, 400]},
+            {"id": "sec_overlap", "title": "重疊區", "bounds": [700, 0, 600, 400]},
+        ],
+        "nodes": [
+            {"id": "n1", "type": "rectangle", "text": "步一", "x": 50, "y": 50, "w": 120, "h": 60},
+            {"id": "n2", "type": "rectangle", "text": "步二", "x": 250, "y": 50, "w": 120, "h": 60},
+            {"id": "n3", "type": "rectangle", "text": "節點三", "x": 750, "y": 50, "w": 120, "h": 60},
+        ],
+        "connections": [
+            {"id": "c1", "from": "n1", "to": "n2"},
+        ],
+    }
+    chain_state = {"revision": 5, "elements": []}
+    c_topo_p = tmp_path / "c_topo.json"
+    c_state_p = tmp_path / "c_state.json"
+    c_html_p = tmp_path / "c_zh.html"
+    c_topo_p.write_text(json.dumps(chain_topo, ensure_ascii=False), encoding="utf-8")
+    c_state_p.write_text(json.dumps(chain_state, ensure_ascii=False), encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_build_canvas.py"),
+         "--topology", str(c_topo_p), "--state", str(c_state_p),
+         "--lang", "zh-TW", "--out", str(c_html_p)],
+        check=True, capture_output=True, text=True,
+    )
+    r4 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(c_topo_p), str(c_html_p)],
+        capture_output=True, text=True,
+    )
+    assert r4.returncode == 0, r4.stdout + r4.stderr
+    assert "missing_chapters: []" in r4.stdout
+    assert "ok: True" in r4.stdout

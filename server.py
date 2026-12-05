@@ -243,10 +243,13 @@ def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str
     texts = container_text_map(elements)
 
     # Free text elements without a containerId (section titles are such),
-    # used for claiming the section titles
+    # used for claiming the section titles.  The Markdown block carries user
+    # content, so its headings are never mistaken for a section title.
     free_texts = [
         el for el in elements
-        if el.get("type") == "text" and not el.get("containerId")
+        if el.get("type") == "text"
+        and not el.get("containerId")
+        and not str(el.get("id") or "").startswith("tpl_md_")
     ]
 
     section_rects = [
