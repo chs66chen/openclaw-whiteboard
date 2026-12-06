@@ -192,6 +192,22 @@ if state_path.exists():
     state_elements = [el for el in (state_doc.get("elements") or [])
                       if isinstance(el, dict)]
     print("board_state:", state_path)
+    # The board state and the topology have to describe the same board: the
+    # checker decides with the state whether a heading is a template default
+    # or a title the user wrote.  A state that does not contain the template
+    # sections of the topology (empty, stale or unrelated) would make every
+    # heading look like a title the user wrote, so the Chinese template
+    # headings would not be reported any more.  Such a state is an error, not
+    # a silent downgrade.
+    state_ids = {el.get("id") for el in state_elements if el.get("id")}
+    for sec in (topo.get("sections") or []):
+        sec_id = sec.get("id") or ""
+        if not sec_id or not is_template_element(sec_id):
+            continue
+        if sec_id not in state_ids:
+            print("board_state_error: the section %s of the topology is not in "
+                  "the board state (%s)" % (sec_id, state_path))
+            sys.exit(1)
 else:
     if state_arg:
         print("board_state_error: %s does not exist" % state_path)

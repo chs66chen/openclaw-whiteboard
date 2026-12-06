@@ -984,7 +984,7 @@ def _import_server():
     return server
 
 
-def test_production_topology_english_deliverable_translates_template_sections_and_keeps_markdown(tmp_path):
+def test_production_topology_english_deliverable_translates_template_sections_and_keeps_markdown(tmp_path, monkeypatch):
     """The production pipeline (server.rebuild_topology) claims the template's
     own title for section["title"].  The English deliverable must still
     translate those untouched template section titles while keeping every
@@ -993,6 +993,9 @@ def test_production_topology_english_deliverable_translates_template_sections_an
     import subprocess
 
     server = _import_server()
+    # The rebuild writes the topology to the runtime data of the checkout, so
+    # the test gets its own file.
+    monkeypatch.setattr(server, "BOARD_TOPOLOGY_FILE", tmp_path / "topology.json")
     markdown = templates.markdown_to_elements("# 使用者標題\n卡片 1\n開始", 10, 10, 300)
     swot = templates.build_template("swot", 0, 0)
     state = {"revision": 2, "elements": markdown + swot}
@@ -1059,7 +1062,7 @@ def test_production_topology_english_deliverable_translates_template_sections_an
     assert "ok: True" in chk_zh.stdout
 
 
-def test_english_deliverable_keeps_user_custom_title_in_template_section(tmp_path):
+def test_english_deliverable_keeps_user_custom_title_in_template_section(tmp_path, monkeypatch):
     """If the user placed a free-text title inside a template section that wins
     the production claim over the template's own title, the English build
     must keep that user title verbatim (never translate it even if it matches
@@ -1068,6 +1071,7 @@ def test_english_deliverable_keeps_user_custom_title_in_template_section(tmp_pat
     import subprocess
 
     server = _import_server()
+    monkeypatch.setattr(server, "BOARD_TOPOLOGY_FILE", tmp_path / "topology.json")
     swot = templates.build_template("swot", 0, 0)
     custom_title = {
         "id": "user_sec_title_1",
@@ -1102,7 +1106,7 @@ def test_english_deliverable_keeps_user_custom_title_in_template_section(tmp_pat
     assert headings == ["開始", "Weaknesses", "Opportunities", "Threats"], headings
 
 
-def test_deliverable_checker_catches_defects_and_ignores_chain_or_overlap_sections(tmp_path):
+def test_deliverable_checker_catches_defects_and_ignores_chain_or_overlap_sections(tmp_path, monkeypatch):
     """wb_check_canvas.py must fail (exit 1) when a chapter is missing, has an
     empty heading, or leaks a Chinese template title into the English build;
     and must not false-positive when a section's nodes are consumed by a flow
@@ -1111,6 +1115,7 @@ def test_deliverable_checker_catches_defects_and_ignores_chain_or_overlap_sectio
     import subprocess
 
     server = _import_server()
+    monkeypatch.setattr(server, "BOARD_TOPOLOGY_FILE", tmp_path / "topology.json")
     swot = templates.build_template("swot", 0, 0)
     state = {"revision": 4, "elements": swot}
     topo = server.rebuild_topology(state, [])
@@ -1396,6 +1401,54 @@ def test_checker_catches_a_template_default_without_an_english_twin(tmp_path, mo
     assert r1.returncode == 1, r1.stdout + r1.stderr
     assert "ok: False" in r1.stdout
     assert first_sec_id in r1.stdout and "優勢" in r1.stdout
+
+
+def test_checker_rejects_a_board_state_that_is_out_of_sync_with_the_topology(tmp_path, monkeypatch):
+    """A board state that does not contain the template sections of the
+    topology (empty, stale or unrelated) would make every heading look like a
+    title the user wrote, so the Chinese template headings would slip through.
+    Such a state is an error, never a silent downgrade."""
+    import json
+    import subprocess
+
+    server = _import_server()
+    monkeypatch.setattr(server, "BOARD_TOPOLOGY_FILE", tmp_path / "topology.json")
+    swot = templates.build_template("swot", 0, 0)
+    state = {"revision": 9, "elements": swot}
+    topo = server.rebuild_topology(state, [])
+    first_sec_id = topo["sections"][0]["id"]
+
+    topo_path = tmp_path / "topo.json"
+    topo_path.write_text(json.dumps(topo, ensure_ascii=False), encoding="utf-8")
+    html_path = tmp_path / "en.html"
+    html_path.write_text("<html><body><h2>x</h2></body></html>", encoding="utf-8")
+
+    empty_state = tmp_path / "empty_state.json"
+    empty_state.write_text(
+        json.dumps({"revision": 9, "elements": []}, ensure_ascii=False),
+        encoding="utf-8")
+    r1 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(html_path), str(empty_state)],
+        capture_output=True, text=True,
+    )
+    assert r1.returncode == 1, r1.stdout + r1.stderr
+    assert "board_state_error" in r1.stdout
+    assert first_sec_id in r1.stdout
+
+    unrelated_state = tmp_path / "unrelated_state.json"
+    unrelated_state.write_text(
+        json.dumps({"revision": 9, "elements": [
+            {"id": "note1", "type": "text", "text": "另一段中文內容",
+             "x": 30, "y": 40}]}, ensure_ascii=False),
+        encoding="utf-8")
+    r2 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(html_path), str(unrelated_state)],
+        capture_output=True, text=True,
+    )
+    assert r2.returncode == 1, r2.stdout + r2.stderr
+    assert "board_state_error" in r2.stdout
 
 
 def test_checker_rejects_a_broken_board_state(tmp_path):

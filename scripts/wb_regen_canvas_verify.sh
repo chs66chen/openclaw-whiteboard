@@ -35,12 +35,14 @@ grep -oE "revision[^0-9]*[0-9]+" data/canvas_output.html | head -3
 ls -l data/canvas_output.html
 
 echo "===== 7. 後置：畫布與拓撲雜湊是否被改動 (step 7: were the canvas and topology hashes changed?) ====="
+hash_rc=0
 sha256sum data/board_state.json data/board_topology.json > /tmp/wb_hash_after.txt
 if diff -q /tmp/wb_hash_before.txt /tmp/wb_hash_after.txt > /dev/null; then
   echo "PASS 畫布與拓撲檔未被寫入（雜湊一致）(the canvas and topology files were not written, the hashes match)"
 else
   echo "FAIL 畫布或拓撲檔被改動：(the canvas or the topology file was changed)"
   diff /tmp/wb_hash_before.txt /tmp/wb_hash_after.txt
+  hash_rc=1
 fi
 
 echo "===== 8. 線上畫布仍為 rev 110 / 21 元素 (step 8: the live canvas is still rev 110 with 21 elements) ====="
@@ -55,4 +57,7 @@ grep -oE "revision[^0-9]*[0-9]+" /tmp/wb_canvas_served.html | head -2
 if [ "$build_rc" -ne 0 ]; then
   exit "$build_rc"
 fi
-exit "$check_rc"
+if [ "$check_rc" -ne 0 ]; then
+  exit "$check_rc"
+fi
+exit "$hash_rc"
