@@ -3,6 +3,13 @@
 
 Checks the structure, the required markers and the data consistency of the
 generated deliverable.
+
+Usage: wb_check_canvas.py [topology.json] [canvas_output.html] [board_state.json]
+
+The board state is optional for the structural checks, but the source-aware
+check of the chapter headings needs it: only the board state tells whether a
+heading is the default title of a template (which the English build has to
+translate) or a title the user wrote (which stays verbatim).
 """
 import json
 import re
@@ -14,12 +21,40 @@ from pathlib import Path
 # of the template elements, so the expected names depend on the language of
 # the build.  The mapping is shared with the builder (single source of truth).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from wb_build_canvas import (  # noqa: E402
     STRINGS,
     build_chains,
     is_template_element,
     localize_template_text,
+    section_title,
 )
+import templates  # noqa: E402
+
+
+def template_section_default_titles():
+    """The default titles that the template library gives to its sections.
+
+    They are read from the template library itself (the free text elements of
+    the templates), so there is a single source of truth: a heading that the
+    user wrote is never one of them and must not be reported as a leak.
+    """
+    titles = set()
+    for template_id in templates.TEMPLATE_IDS:
+        for el in templates.build_template(template_id, 0, 0):
+            if not isinstance(el, dict) or el.get("type") != "text":
+                continue
+            if el.get("containerId"):
+                continue
+            if not is_template_element(el.get("id") or ""):
+                continue
+            text = (el.get("text") or "").strip()
+            if text:
+                titles.add(text)
+    return titles
+
+
+TEMPLATE_SECTION_TITLES = template_section_default_titles()
 
 DATA = Path(Path(__file__).resolve().parent.parent) / "data"
 HTML = DATA / "canvas_output.html"
@@ -127,6 +162,20 @@ html_path = Path(sys.argv[2]) if len(sys.argv) > 2 else HTML
 html_text = html_path.read_text(encoding="utf-8")
 topo_path = Path(sys.argv[1]) if len(sys.argv) > 1 else (DATA / "board_topology.json")
 topo = json.loads(topo_path.read_text(encoding="utf-8"))
+
+# The board state is optional.  It tells the checker where a chapter heading
+# comes from: the default title of a template (which the English build has to
+# translate) or a title the user wrote (which stays verbatim).
+state_path = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+state_elements = []
+if state_path is not None and state_path.exists():
+    try:
+        state_doc = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state_doc = None
+    if isinstance(state_doc, dict):
+        state_elements = [el for el in (state_doc.get("elements") or [])
+                          if isinstance(el, dict)]
 c = Checker()
 c.feed(html_text)
 c.close()
@@ -245,7 +294,21 @@ for section in _sections:
         continue
     if lang_key == "en" and is_template_element(key) \
             and CJK_PATTERN.search(title):
-        chinese_template_titles.append((key, title))
+        if state_elements:
+            # The source aware check: the builder itself decides what the
+            # heading has to be (section_title).  A Chinese heading that the
+            # builder would have written in English is a leaked template
+            # default; a heading that the builder keeps in Chinese is the
+            # content of the user and stays untouched.
+            expected = section_title(section, state_elements, strings, lang_key)
+            leaked = not CJK_PATTERN.search(expected)
+        else:
+            # Without the board state only the default titles of the template
+            # library can be recognised: a heading that the user wrote is
+            # never one of them, so it is not reported.
+            leaked = title.strip() in TEMPLATE_SECTION_TITLES
+        if leaked:
+            chinese_template_titles.append((key, title))
 print("missing_chapters:", missing_chapters)
 print("empty_chapter_titles:", empty_chapters)
 print("chinese_template_chapter_titles:", chinese_template_titles)

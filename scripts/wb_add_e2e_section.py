@@ -7,8 +7,9 @@ Rules (whiteboard-collab SKILL.md):
 2. New elements are always built with the elements.py generators.
 3. Writing back to board_state.json bumps the revision by 1 and uses an
    atomic temp file + os.replace().
-4. board_topology.json is rebuilt at the same time (the rules are identical
-   to server.rebuild_topology).
+4. board_topology.json is rebuilt at the same time; the element field layout
+   follows server.rebuild_topology, without the free-text section title
+   claim pass (only server.rebuild_topology claims the section titles).
 """
 from __future__ import annotations
 

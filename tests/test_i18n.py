@@ -1218,3 +1218,102 @@ def test_deliverable_checker_catches_defects_and_ignores_chain_or_overlap_sectio
     assert r4.returncode == 0, r4.stdout + r4.stderr
     assert "missing_chapters: []" in r4.stdout
     assert "ok: True" in r4.stdout
+
+
+def test_checker_does_not_report_the_user_written_title_of_a_template_section(tmp_path):
+    """The verification script must not report a title that the user wrote
+    inside a template section: only the untouched default titles of the
+    template library are defects in the English deliverable.  A real leak in
+    the same deliverable still has to be caught."""
+    import json
+    import subprocess
+
+    server = _import_server()
+    swot = templates.build_template("swot", 0, 0)
+    custom_title = {
+        "id": "user_sec_title_2",
+        "type": "text",
+        "x": 24,
+        "y": 4,
+        "width": 120,
+        "height": 28,
+        "text": "開始",
+    }
+    state = {"revision": 6, "elements": [custom_title] + swot}
+    topo = server.rebuild_topology(state, [])
+    assert topo["sections"][0]["title"] == "開始"
+
+    state_path = tmp_path / "state.json"
+    topo_path = tmp_path / "topo.json"
+    en_path = tmp_path / "en.html"
+    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    topo_path.write_text(json.dumps(topo, ensure_ascii=False), encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_build_canvas.py"),
+         "--topology", str(topo_path), "--state", str(state_path),
+         "--lang", "en", "--out", str(en_path)],
+        check=True, capture_output=True, text=True,
+    )
+    good_html = en_path.read_text(encoding="utf-8")
+    assert '<h2 id="chapter-%s">開始</h2>' % topo["sections"][0]["id"] in good_html
+
+    # 1. With the board state: the heading is the content of the user, so it
+    #    is not a defect (the builder keeps it verbatim as well).
+    r1 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(en_path), str(state_path)],
+        capture_output=True, text=True,
+    )
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    assert "chinese_template_chapter_titles: []" in r1.stdout
+    assert "ok: True" in r1.stdout
+
+    # 2. Without the board state: only the default titles of the template
+    #    library are recognised, so the title of the user is not reported.
+    r2 = subprocess.run(
+        [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py"),
+         str(topo_path), str(en_path)],
+        capture_output=True, text=True,
+    )
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert "chinese_template_chapter_titles: []" in r2.stdout
+    assert "ok: True" in r2.stdout
+
+    # 3. A real leak in the same deliverable is still caught (with and
+    #    without the board state).
+    second_sec_id = topo["sections"][1]["id"]
+    bad = tmp_path / "bad.html"
+    bad.write_text(
+        good_html.replace(f'<h2 id="chapter-{second_sec_id}">Weaknesses</h2>',
+                          f'<h2 id="chapter-{second_sec_id}">劣勢</h2>'),
+        encoding="utf-8",
+    )
+    for args in ([str(topo_path), str(bad), str(state_path)],
+                 [str(topo_path), str(bad)]):
+        r3 = subprocess.run(
+            [sys.executable, str(PROJECT / "scripts" / "wb_check_canvas.py")] + args,
+            capture_output=True, text=True,
+        )
+        assert r3.returncode == 1, r3.stdout + r3.stderr
+        assert "ok: False" in r3.stdout
+        assert second_sec_id in r3.stdout and "劣勢" in r3.stdout
+
+
+def test_the_offline_scripts_document_the_missing_title_claim_pass():
+    """The two scripts that rebuild the topology without the production title
+    claim have to say so: a reader must not assume that they behave exactly
+    like server.rebuild_topology."""
+    import ast
+
+    phrases = []
+    for script in ("scripts/wb_board.py", "scripts/wb_add_e2e_section.py"):
+        source = (PROJECT / script).read_text(encoding="utf-8")
+        doc = ast.get_docstring(ast.parse(source)) or ""
+        doc = " ".join(doc.split())
+        assert "free-text section title claim pass" in doc, (script, doc)
+        phrases.append(doc)
+    for doc in phrases:
+        assert "the rules are identical" not in doc, doc
+    # The claim pass itself only exists in the production pipeline.
+    server_source = (PROJECT / "server.py").read_text(encoding="utf-8")
+    assert "free_text" in server_source

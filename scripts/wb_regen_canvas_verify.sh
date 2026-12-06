@@ -14,12 +14,19 @@ echo "===== 3. 舊檔的 revision 標記 (step 3: the revision marker of the old
 grep -oE "revision[^0-9]*[0-9]+" data/canvas_output.html | head -2
 
 echo "===== 4. 重跑產生器（原子寫入）(step 4: run the generator again, atomic write) ====="
-$PY scripts/wb_build_canvas.py 2>&1 | tail -6
-echo "build rc=$?"
+$PY scripts/wb_build_canvas.py > /tmp/wb_build.log 2>&1
+build_rc=$?
+tail -6 /tmp/wb_build.log
+echo "build rc=$build_rc"
 
 echo "===== 5. 唯讀驗證器 (step 5: the read-only verifier) ====="
-$PY scripts/wb_check_canvas.py 2>&1 | tail -20
-echo "check rc=$?"
+# The board state is passed as the third argument: only the board state tells
+# the verifier whether a chapter heading is the default title of a template
+# (which the English build has to translate) or a title the user wrote.
+$PY scripts/wb_check_canvas.py data/board_topology.json data/canvas_output.html data/board_state.json > /tmp/wb_check.log 2>&1
+check_rc=$?
+tail -20 /tmp/wb_check.log
+echo "check rc=$check_rc"
 
 echo "===== 6. 新檔的 revision 標記 (step 6: the revision marker of the new file) ====="
 grep -oE "revision[^0-9]*[0-9]+" data/canvas_output.html | head -3
