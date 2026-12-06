@@ -1,7 +1,9 @@
 #!/bin/bash
 set -u
 cd "$(dirname "$0")/.."
-PY=/usr/bin/env python3
+# The interpreter is resolved into a single variable: "PY=/usr/bin/env python3"
+# would only set PY for that one command and leave $PY unbound below.
+PY="$(command -v python3)"
 
 echo "===== 1. 前置：記錄畫布與拓撲雜湊 (step 1: record the canvas and topology hashes) ====="
 sha256sum data/board_state.json data/board_topology.json | tee /tmp/wb_hash_before.txt
@@ -48,3 +50,9 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18790/api/board/state
 echo "===== 9. /canvas 端點是否供應新版 (step 9: does the /canvas endpoint serve the new version) ====="
 curl -s -o /tmp/wb_canvas_served.html -w "HTTP %{http_code}\n" --max-time 10 "http://127.0.0.1:18790/canvas?token=$TOKEN"
 grep -oE "revision[^0-9]*[0-9]+" /tmp/wb_canvas_served.html | head -2
+
+# The script fails when the build or the verification failed.
+if [ "$build_rc" -ne 0 ]; then
+  exit "$build_rc"
+fi
+exit "$check_rc"

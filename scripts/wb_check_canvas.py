@@ -9,7 +9,11 @@ Usage: wb_check_canvas.py [topology.json] [canvas_output.html] [board_state.json
 The board state is optional for the structural checks, but the source-aware
 check of the chapter headings needs it: only the board state tells whether a
 heading is the default title of a template (which the English build has to
-translate) or a title the user wrote (which stays verbatim).
+translate) or a title the user wrote (which stays verbatim).  Without an
+explicit third argument the board state next to the topology file is used
+(board_state.json); when no board state is available the Chinese chapter
+headings are not reported at all (a title the user wrote must never block a
+legitimate deliverable).
 """
 import json
 import re
@@ -27,9 +31,12 @@ from wb_build_canvas import (  # noqa: E402
     build_chains,
     is_template_element,
     localize_template_text,
+    scan_template_section_title,
     section_title,
 )
 import templates  # noqa: E402
+
+_TEMPLATE_SECTION_TITLES = None
 
 
 def template_section_default_titles():
@@ -39,6 +46,9 @@ def template_section_default_titles():
     the templates), so there is a single source of truth: a heading that the
     user wrote is never one of them and must not be reported as a leak.
     """
+    global _TEMPLATE_SECTION_TITLES
+    if _TEMPLATE_SECTION_TITLES is not None:
+        return _TEMPLATE_SECTION_TITLES
     titles = set()
     for template_id in templates.TEMPLATE_IDS:
         for el in templates.build_template(template_id, 0, 0):
@@ -51,10 +61,8 @@ def template_section_default_titles():
             text = (el.get("text") or "").strip()
             if text:
                 titles.add(text)
-    return titles
-
-
-TEMPLATE_SECTION_TITLES = template_section_default_titles()
+    _TEMPLATE_SECTION_TITLES = frozenset(titles)
+    return _TEMPLATE_SECTION_TITLES
 
 DATA = Path(Path(__file__).resolve().parent.parent) / "data"
 HTML = DATA / "canvas_output.html"
@@ -163,19 +171,32 @@ html_text = html_path.read_text(encoding="utf-8")
 topo_path = Path(sys.argv[1]) if len(sys.argv) > 1 else (DATA / "board_topology.json")
 topo = json.loads(topo_path.read_text(encoding="utf-8"))
 
-# The board state is optional.  It tells the checker where a chapter heading
-# comes from: the default title of a template (which the English build has to
-# translate) or a title the user wrote (which stays verbatim).
-state_path = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+# The board state tells the checker where a chapter heading comes from: the
+# default title of a template (which the English build has to translate) or a
+# title the user wrote (which stays verbatim).  An explicit third argument is
+# mandatory (a broken state file is an error, never a silent downgrade); the
+# state next to the topology file is used when the argument is omitted.
+state_arg = len(sys.argv) > 3
+state_path = (Path(sys.argv[3]) if state_arg
+              else topo_path.parent / "board_state.json")
 state_elements = []
-if state_path is not None and state_path.exists():
+if state_path.exists():
     try:
         state_doc = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state_doc = None
-    if isinstance(state_doc, dict):
-        state_elements = [el for el in (state_doc.get("elements") or [])
-                          if isinstance(el, dict)]
+    except (OSError, ValueError) as exc:
+        print("board_state_error: %s (%s)" % (state_path, exc))
+        sys.exit(1)
+    if not isinstance(state_doc, dict):
+        print("board_state_error: %s is not a JSON object" % state_path)
+        sys.exit(1)
+    state_elements = [el for el in (state_doc.get("elements") or [])
+                      if isinstance(el, dict)]
+    print("board_state:", state_path)
+else:
+    if state_arg:
+        print("board_state_error: %s does not exist" % state_path)
+        sys.exit(1)
+    print("board_state: unavailable (the Chinese chapter headings are not checked)")
 c = Checker()
 c.feed(html_text)
 c.close()
@@ -294,19 +315,18 @@ for section in _sections:
         continue
     if lang_key == "en" and is_template_element(key) \
             and CJK_PATTERN.search(title):
-        if state_elements:
-            # The source aware check: the builder itself decides what the
-            # heading has to be (section_title).  A Chinese heading that the
-            # builder would have written in English is a leaked template
-            # default; a heading that the builder keeps in Chinese is the
-            # content of the user and stays untouched.
-            expected = section_title(section, state_elements, strings, lang_key)
-            leaked = not CJK_PATTERN.search(expected)
-        else:
-            # Without the board state only the default titles of the template
-            # library can be recognised: a heading that the user wrote is
-            # never one of them, so it is not reported.
-            leaked = title.strip() in TEMPLATE_SECTION_TITLES
+        # The builder decides what the heading has to be (section_title), so
+        # the checker and the builder never drift apart.  A heading is a leak
+        # when the builder would have written it in English, or when it still
+        # shows the untouched default title of a template (the translation
+        # table of the builder could be missing that title).
+        expected = section_title(section, state_elements, strings, lang_key)
+        template_title = scan_template_section_title(section, state_elements)
+        leaked = (
+            not CJK_PATTERN.search(expected)
+            or (template_title in template_section_default_titles()
+                and title.strip() == template_title.strip())
+        )
         if leaked:
             chinese_template_titles.append((key, title))
 print("missing_chapters:", missing_chapters)
