@@ -221,12 +221,17 @@ def test_prune_keeps_a_file_without_a_created_field(tmp_path, monkeypatch):
     import filestore
 
     path = tmp_path / "files.json"
+    # The store's own envelope, as `_read` expects it: a top-level file map is
+    # read as empty, so the prune returns before the age check and the test
+    # would pass even without the guard.
     payload = {
-        "img1": {
-            "id": "img1",
-            "mimeType": "image/png",
-            "dataURL": "data:image/png;base64," + "A" * 200,
-            "created": 0,
+        "files": {
+            "img1": {
+                "id": "img1",
+                "mimeType": "image/png",
+                "dataURL": "data:image/png;base64," + "A" * 200,
+                "created": 0,
+            }
         }
     }
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -235,7 +240,32 @@ def test_prune_keeps_a_file_without_a_created_field(tmp_path, monkeypatch):
         [], path=path, threshold_bytes=1, min_age_seconds=3600
     )
     assert removed == 0, "a file of an unknown age must not be pruned"
-    assert "img1" in json.loads(path.read_text(encoding="utf-8"))
+    assert "img1" in json.loads(path.read_text(encoding="utf-8"))["files"]
+
+
+def test_prune_removes_an_old_unreferenced_file(tmp_path):
+    """The sibling case: the same store, but the `created` timestamp is real and
+    far older than the minimum age, so the file is pruned."""
+    sys.path.insert(0, str(PROJECT))
+    import filestore
+
+    path = tmp_path / "files.json"
+    payload = {
+        "files": {
+            "old": {
+                "id": "old",
+                "mimeType": "image/png",
+                "dataURL": "data:image/png;base64," + "A" * 200,
+                "created": 1000,
+            }
+        }
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    removed = filestore.prune_unreferenced(
+        [], path=path, threshold_bytes=1, min_age_seconds=3600
+    )
+    assert removed == 1, "an old, unreferenced file is pruned"
+    assert "old" not in json.loads(path.read_text(encoding="utf-8"))["files"]
 
 
 # --------------------------------------------------------------------------
