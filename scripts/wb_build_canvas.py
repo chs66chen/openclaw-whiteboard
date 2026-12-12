@@ -20,6 +20,7 @@ import html
 import json
 import os
 import re
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -797,13 +798,45 @@ def main() -> int:
     template = PLACEHOLDER_RE.sub(_fill, template)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out_path.with_name(out_path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(template)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, out_path)
+    # 使用唯一暫存檔與 fsync 避免並行輸出互相覆蓋（issue #33）
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(out_path.parent),
+        prefix=".%s." % out_path.name,
+        suffix=".tmp",
+    )
+    tmp = Path(tmp_name)
+    closed = False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            closed = True
+            fh.write(template)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, out_path)
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        try:
+            dir_fd = os.open(str(out_path.parent), flags)
+        except OSError:
+            dir_fd = -1
+        if dir_fd >= 0:
+            try:
+                os.fsync(dir_fd)
+            except OSError:
+                pass
+            finally:
+                os.close(dir_fd)
+    except BaseException:
+        if not closed:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     print("PUBLISHED", out_path, "(已輸出 / published)")
     print("BYTES", len(template.encode("utf-8")), "(位元組數 / byte count)")
     print("REVISION", replacements["{{REVISION}}"], "NODES", len(nodes),

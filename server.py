@@ -364,7 +364,8 @@ def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str
         "nodes": nodes,
         "connections": connections,
     }
-    write_json_atomic(BOARD_TOPOLOGY_FILE, topology)
+    with boardio.file_lock(BOARD_TOPOLOGY_FILE):
+        write_json_atomic(BOARD_TOPOLOGY_FILE, topology)
     return topology
 
 
@@ -992,6 +993,30 @@ if ALLOWED_ORIGINS:
 async def _bilingual_detail_handler(_request: Request, exc: BilingualDetail) -> JSONResponse:
     """Return the bilingual error body for a raised :class:`BilingualDetail`."""
     return exc
+
+
+@app.exception_handler(boardio.CorruptStateError)
+async def _corrupt_state_handler(
+    _request: Request, exc: boardio.CorruptStateError
+) -> JSONResponse:
+    """狀態檔損毀時回傳雙語 500 錯誤，並附上備份路徑供還原。"""
+    zh = "白板狀態檔已損毀，已備份並拒絕覆寫，請從快照還原"
+    en = (
+        "The whiteboard state file is corrupted; a backup was saved and "
+        "overwriting was refused. Please restore from a snapshot."
+    )
+    return JSONResponse(
+        {
+            "ok": False,
+            "corrupt": True,
+            "backup": str(exc.backup_path) if exc.backup_path else None,
+            "error": zh,
+            "error_en": en,
+            "detail": zh,
+            "detail_en": en,
+        },
+        status_code=500,
+    )
 
 
 # --------------------------------------------------------------------------

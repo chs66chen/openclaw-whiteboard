@@ -473,9 +473,59 @@ def _summary_text(summary: List[Dict[str, Any]]) -> str:
     return chr(10).join(lines)
 
 
+def _corrupt_state_error(exc: boardio.CorruptStateError) -> BilingualError:
+    backup = str(exc.backup_path) if exc.backup_path else "無"
+    backup_en = str(exc.backup_path) if exc.backup_path else "none"
+    return BilingualError(
+        "白板狀態檔已損毀，拒絕覆寫（備份：%s）：%s" % (backup, exc.reason),
+        "whiteboard state file is corrupted; refusing to overwrite "
+        "(backup: %s): %s" % (backup_en, exc.reason),
+    )
+
+
+def _removed_ids(
+    existing_list: List[Dict[str, Any]], delete_ids: set
+) -> set:
+    """依明確的綁定與父子欄位計算需級聯刪除的元素 id（不使用 id 前綴比對）。"""
+    to_remove = {str(x) for x in delete_ids if x}
+    if not to_remove:
+        return to_remove
+    # 相容尚未帶 customData.parent 的舊版 todo / code 複合元素
+    legacy_composite_groups = {
+        str(el.get("id") or "")
+        for el in existing_list
+        if str(el.get("id") or "") in to_remove
+        and (el.get("customData") or {}).get("kind") in ("todo", "code")
+    }
+    changed = True
+    while changed:
+        changed = False
+        for el in existing_list:
+            eid = str(el.get("id") or "")
+            if not eid or eid in to_remove:
+                continue
+            cdata = el.get("customData") or {}
+            container = str(el.get("containerId") or "")
+            parent = str(cdata.get("parent") or "")
+            target = str(cdata.get("target") or "") if cdata.get("kind") == "highlight" else ""
+            gids = set(el.get("groupIds") or [])
+            if (
+                (container and container in to_remove)
+                or (parent and parent in to_remove)
+                or (target and target in to_remove)
+                or bool(legacy_composite_groups & gids)
+            ):
+                to_remove.add(eid)
+                changed = True
+    return to_remove
+
+
 def query_board(as_text: bool = False) -> Dict[str, Any]:
     """Read-only: return the canvas summary (no write, no revision bump)."""
-    state = boardio.read_state(server.BOARD_STATE_FILE)
+    try:
+        state = boardio.read_state(server.BOARD_STATE_FILE)
+    except boardio.CorruptStateError as exc:
+        raise _corrupt_state_error(exc) from None
     summary = build_summary(state["elements"])
     if as_text:
         return {
@@ -493,7 +543,10 @@ def query_board(as_text: bool = False) -> Dict[str, Any]:
 def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
     ops = spec.get("operations") or []
     state_path = server.BOARD_STATE_FILE
-    current = boardio.read_state(state_path)
+    try:
+        current = boardio.read_state(state_path)
+    except boardio.CorruptStateError as exc:
+        raise _corrupt_state_error(exc) from None
     current_revision = int(current["revision"])
     current_elements = list(current["elements"])
     existing = _live_index(current_elements)
@@ -519,21 +572,19 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
     delete_ids = {op["id"] for op in ops if (op.get("op") or "").lower() == "delete"}
     replaced_ids = {el["id"] for el in new_elements}
 
-    def _removed(el: Dict[str, Any]) -> bool:
-        eid = str(el.get("id") or "")
-        container = str(el.get("containerId") or "")
-        if eid in delete_ids or container in delete_ids:
-            return True
-        return any(eid.startswith(str(parent) + "_") for parent in delete_ids)
-
     def _merge(
         existing_list: List[Dict[str, Any]], _current: Dict[str, Any]
     ) -> List[Dict[str, Any]]:
+        remove_ids = _removed_ids(existing_list, delete_ids)
         kept: List[Dict[str, Any]] = []
         for el in existing_list:
-            if el.get("id") in replaced_ids:
+            eid = str(el.get("id") or "")
+            if eid in replaced_ids:
                 continue
-            if _removed(el):
+            if eid in remove_ids:
+                if el.get("isDeleted"):
+                    kept.append(el)
+                    continue
                 tomb = dict(el)
                 tomb["isDeleted"] = True
                 tomb["version"] = int(tomb.get("version") or 0) + 1
@@ -563,6 +614,8 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
             merge=_merge,
             path=state_path,
         )
+    except boardio.CorruptStateError as exc:
+        raise _corrupt_state_error(exc) from None
     except boardio.RevisionConflict as exc:
         raise BilingualError(
             "revision 不符：目前 %s。請重新讀取 board_topology.json 後再產生 spec。"

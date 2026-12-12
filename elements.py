@@ -507,6 +507,8 @@ def make_section(
         vertical_align="top",
     )
     ttl["containerId"] = None
+    # 明確記錄父元素 id，供 delete 精準級聯刪除（不使用 id 前綴比對）
+    ttl["customData"] = {"parent": section_id}
     return [sec, ttl]
 
 

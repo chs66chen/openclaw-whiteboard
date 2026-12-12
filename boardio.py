@@ -43,6 +43,7 @@ import fcntl
 import hashlib
 import json
 import os
+import tempfile
 import threading
 from contextlib import contextmanager
 from datetime import datetime
@@ -85,6 +86,29 @@ class EmptySceneRefused(Exception):
     def __init__(self, current_revision: int) -> None:
         super().__init__("refusing to replace a non-empty board with an empty scene")
         self.current_revision = current_revision
+
+
+class CorruptStateError(RuntimeError):
+    """白板狀態檔損毀或結構不合法（已保留備份並拒絕靜默覆蓋）。"""
+
+    def __init__(
+        self,
+        path: Path,
+        backup_path: Optional[Path],
+        reason: str,
+    ) -> None:
+        self.path = Path(path)
+        self.backup_path = Path(backup_path) if backup_path is not None else None
+        self.reason = reason
+        if self.backup_path is not None:
+            msg = "corrupt state file %s (backup saved to %s): %s" % (
+                self.path,
+                self.backup_path,
+                reason,
+            )
+        else:
+            msg = "corrupt state file %s: %s" % (self.path, reason)
+        super().__init__(msg)
 
 
 def now_iso() -> str:
@@ -833,36 +857,188 @@ def merge_elements(
     }
 
 
-def read_json(path: Path, default: Any) -> Any:
+def _fsync_dir(directory: Path) -> None:
+    """嘗試對目錄執行 fsync（在不支援的檔案系統上忽略 OSError）。"""
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        dir_fd = os.open(str(directory), flags)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(dir_fd)
+
+
+def write_bytes_atomic(path: Path, payload: bytes, *, mode: int = 0o600) -> None:
+    """以唯一暫存檔 + fsync + chmod + 原子替換寫入位元組內容。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=".%s." % path.name,
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    closed = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            closed = True
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+        _fsync_dir(path.parent)
+    except BaseException:
+        if not closed:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def write_text_atomic(path: Path, content: str, *, mode: int = 0o600) -> None:
+    """以唯一暫存檔 + fsync + chmod + 原子替換寫入 UTF-8 文字內容。"""
+    write_bytes_atomic(path, content.encode("utf-8"), mode=mode)
+
+
+def read_json(path: Path, default: Any, *, strict: bool = False) -> Any:
+    """讀取 JSON 檔；strict=True 時區分檔案不存在與內容損毀。"""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return default
+    except (OSError, UnicodeDecodeError) as exc:
+        if strict:
+            raise CorruptStateError(path, None, str(exc)) from exc
+        return default
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        if strict:
+            raise CorruptStateError(path, None, str(exc)) from exc
         return default
 
 
 def write_json_atomic(path: Path, data: Any) -> None:
-    """Atomic write, with the permissions guaranteed to be 0600 (tmp+replace
-    does not inherit the permissions of the original file)."""
+    """原子寫入 JSON（唯一暫存檔 + fsync + 0600 權限 + 目錄 fsync）。"""
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2), mode=0o600)
+
+
+def _is_valid_int_field(val: Any) -> bool:
+    if val is None:
+        return True
+    if isinstance(val, bool):
+        return False
+    try:
+        int(val)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _parse_state_bytes(raw_bytes: bytes) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """解析並驗證 board_state.json 位元組內容；成功回傳 (raw_dict, None)。"""
+    try:
+        text = raw_bytes.decode("utf-8")
+        raw = json.loads(text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return None, str(exc)
+    if not isinstance(raw, dict):
+        return None, "state root must be a JSON object"
+    raw_elements = raw.get("elements")
+    if raw_elements is not None and not isinstance(raw_elements, list):
+        return None, "elements must be a JSON array"
+    if not _is_valid_int_field(raw.get("revision")):
+        return None, "revision must be an integer"
+    if not _is_valid_int_field(raw.get("hash_version")):
+        return None, "hash_version must be an integer"
+    return raw, None
+
+
+def _backup_corrupt_file(path: Path, raw_bytes: Optional[bytes] = None) -> Optional[Path]:
+    """將損毀的狀態檔備份為唯一時間戳檔案（原檔保留，避免後續讀寫誤判為空白板）。"""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    with file_lock(path):
+        if raw_bytes is None:
+            try:
+                raw_bytes = path.read_bytes()
+            except FileNotFoundError:
+                return None
+        suffix = path.suffix or ".json"
+        pattern = "%s.corrupt-*%s" % (path.stem, suffix)
+        # 若已有內容完全相同的損毀備份，直接重複使用避免重複讀取時洗版
+        for existing_backup in sorted(path.parent.glob(pattern)):
+            try:
+                if existing_backup.read_bytes() == raw_bytes:
+                    return existing_backup
+            except OSError:
+                continue
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        backup_path = path.parent / ("%s.corrupt-%s%s" % (path.stem, stamp, suffix))
+        seq = 1
+        while backup_path.exists():
+            backup_path = path.parent / (
+                "%s.corrupt-%s_%d%s" % (path.stem, stamp, seq, suffix)
+            )
+            seq += 1
+        write_bytes_atomic(backup_path, raw_bytes, mode=0o600)
+        return backup_path
+
+
+def _empty_state_result() -> Dict[str, Any]:
+    elements: List[Dict[str, Any]] = []
+    return {
+        "revision": 0,
+        "stored_revision": 0,
+        "tampered": False,
+        "hash_version": 0,
+        "hash_comparable": False,
+        "content_hash": elements_hash(elements),
+        "elements": elements,
+        "appState": dict(DEFAULT_APP_STATE),
+        "viewport": dict(DEFAULT_VIEWPORT),
+        "raw": {},
+    }
 
 
 def read_state(path: Path = BOARD_STATE_FILE) -> Dict[str, Any]:
     """A pure read of the whiteboard state (no file write, no revision change).
 
-    Returned keys: revision (the exposed version), stored_revision (the
-    version inside the file), tampered (whether an out-of-band edit was
-    detected), content_hash (the normalized fingerprint of the elements),
-    elements (normalized), appState, viewport, raw.
+    When the file does not exist an empty revision-0 state is returned. When
+    the file exists but cannot be parsed or fails basic schema checks, a
+    0600 ``.corrupt-<timestamp>.json`` backup is preserved (leaving the
+    original file untouched) and ``CorruptStateError`` is raised.
     """
     path = Path(path)
-    raw = read_json(path, {})
-    if not isinstance(raw, dict):
-        raw = {}
+    try:
+        raw_bytes = path.read_bytes()
+    except FileNotFoundError:
+        return _empty_state_result()
+
+    raw, err = _parse_state_bytes(raw_bytes)
+    if err is not None:
+        # 取得鎖後再讀一次確認，避免讀到極短暫的中間狀態
+        with file_lock(path):
+            try:
+                current_bytes = path.read_bytes()
+            except FileNotFoundError:
+                return _empty_state_result()
+            raw, err = _parse_state_bytes(current_bytes)
+            if err is not None:
+                backup_path = _backup_corrupt_file(path, current_bytes)
+                raise CorruptStateError(path, backup_path, err)
+
+    assert raw is not None
     raw_elements = raw.get("elements")
     file_elements = raw_elements if isinstance(raw_elements, list) else []
     elements = normalize_elements(file_elements)
@@ -906,8 +1082,8 @@ def migrate_hash_version(path: Path = BOARD_STATE_FILE) -> bool:
     if not path.exists():
         return False
     with file_lock(path):
-        raw = read_json(path, {})
-        if not isinstance(raw, dict):
+        raw = read_json(path, None, strict=True)
+        if raw is None or not isinstance(raw, dict):
             return False
         if int(raw.get("hash_version") or 0) == HASH_VERSION:
             return False
@@ -957,7 +1133,13 @@ def write_state(
     """
     path = Path(path)
     with file_lock(path):
-        current = read_state(path)
+        try:
+            current = read_state(path)
+        except CorruptStateError:
+            if not force:
+                raise
+            # 明確的強制覆寫／快照還原：損毀原檔已由 read_state 備份，以空基準重建
+            current = _empty_state_result()
         conflict = (
             not force
             and base_revision is not None

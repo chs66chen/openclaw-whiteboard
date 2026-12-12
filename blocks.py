@@ -124,6 +124,7 @@ def _checkbox(
     y: float,
     done: bool,
     group_id: str,
+    parent_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """The checkbox: a rectangle (green background when it is checked) plus
     the two white lines that form the ✓.
@@ -144,37 +145,40 @@ def _checkbox(
     box["strokeWidth"] = 2
     box["roughness"] = 0
     box["groupIds"] = [group_id]
+    if parent_id:
+        box["customData"] = {"parent": parent_id}
     out = [box]
     if not done:
         return out
     # ✓: the short line at the bottom right + the long line at the top right
     # (the bounding box relative coordinates)
-    out.append(
-        _line(
-            el_id + "_k1",
-            x + size * 0.18,
-            y + size * 0.52,
-            size * 0.22,
-            size * 0.22,
-            [[0, 0], [size * 0.22, size * 0.22]],
-            TODO_CHECK_MARK_STROKE,
-            stroke_width=2,
-            group_ids=[group_id],
-        )
+    k1 = _line(
+        el_id + "_k1",
+        x + size * 0.18,
+        y + size * 0.52,
+        size * 0.22,
+        size * 0.22,
+        [[0, 0], [size * 0.22, size * 0.22]],
+        TODO_CHECK_MARK_STROKE,
+        stroke_width=2,
+        group_ids=[group_id],
     )
-    out.append(
-        _line(
-            el_id + "_k2",
-            x + size * 0.36,
-            y + size * 0.70,
-            size * 0.46,
-            size * 0.52,
-            [[0, size * 0.52], [size * 0.46, 0]],
-            TODO_CHECK_MARK_STROKE,
-            stroke_width=2,
-            group_ids=[group_id],
-        )
+    k2 = _line(
+        el_id + "_k2",
+        x + size * 0.36,
+        y + size * 0.70,
+        size * 0.46,
+        size * 0.52,
+        [[0, size * 0.52], [size * 0.46, 0]],
+        TODO_CHECK_MARK_STROKE,
+        stroke_width=2,
+        group_ids=[group_id],
     )
+    if parent_id:
+        k1["customData"] = {"parent": parent_id}
+        k2["customData"] = {"parent": parent_id}
+    out.append(k1)
+    out.append(k2)
     return out
 
 
@@ -261,12 +265,15 @@ def make_todo_list(
         )
         t["fontFamily"] = 2
         t["groupIds"] = [group_id]
+        t["customData"] = {"parent": list_id}
         out.append(t)
         cur_y += title_h
 
     for i, row in enumerate(rows):
         cb_y = cur_y + (TODO_ROW_HEIGHT - TODO_CHECKBOX_SIZE) / 2
-        out.extend(_checkbox("%s_cb%d" % (list_id, i), inner_x, cb_y, row["done"], group_id))
+        out.extend(
+            _checkbox("%s_cb%d" % (list_id, i), inner_x, cb_y, row["done"], group_id, parent_id=list_id)
+        )
         label = text(
             "%s_tx%d" % (list_id, i),
             inner_x + TODO_CHECKBOX_SIZE + 10,
@@ -281,6 +288,7 @@ def make_todo_list(
         )
         label["fontFamily"] = 2
         label["groupIds"] = [group_id]
+        label["customData"] = {"parent": list_id}
         out.append(label)
         cur_y += TODO_ROW_HEIGHT
 
@@ -353,7 +361,7 @@ def make_code_block(
             roundness=False,
         )
         gutter["groupIds"] = [group_id]
-        gutter["customData"] = {"kind": "code-gutter"}
+        gutter["customData"] = {"kind": "code-gutter", "parent": block_id}
         out.append(gutter)
         nums = "\n".join(str(i + 1) for i in range(len(lines)))
         gtext = text(
@@ -371,6 +379,7 @@ def make_code_block(
         gtext["fontFamily"] = CODE_FONT_FAMILY
         gtext["lineHeight"] = CODE_LINE_HEIGHT
         gtext["groupIds"] = [group_id]
+        gtext["customData"] = {"parent": block_id}
         out.append(gtext)
         inner_x = float(x) + CODE_GUTTER_WIDTH + CODE_PADDING
         inner_w = box_w - CODE_GUTTER_WIDTH - CODE_PADDING * 2
@@ -390,6 +399,7 @@ def make_code_block(
     body["fontFamily"] = CODE_FONT_FAMILY
     body["lineHeight"] = CODE_LINE_HEIGHT
     body["groupIds"] = [group_id]
+    body["customData"] = {"parent": block_id}
     # The measurement uses a width that is large enough -> no automatic
     # wrapping is produced (the original indentation is kept)
     _, _, wrapped = measure_text(content, CODE_FONT_SIZE, max(inner_w, need_w))
