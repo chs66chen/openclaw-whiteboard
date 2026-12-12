@@ -486,11 +486,13 @@ def _corrupt_state_error(exc: boardio.CorruptStateError) -> BilingualError:
 def _removed_ids(
     existing_list: List[Dict[str, Any]], delete_ids: set
 ) -> set:
-    """依明確的綁定與父子欄位計算需級聯刪除的元素 id（不使用 id 前綴比對）。"""
+    """依明確的綁定與父子欄位計算需級聯刪除的元素 id（不使用任意 id 前綴比對）。"""
     to_remove = {str(x) for x in delete_ids if x}
     if not to_remove:
         return to_remove
-    # 相容尚未帶 customData.parent 的舊版 todo / code 複合元素
+    # 相容尚未帶 customData.parent 的舊版 todo / code 複合元素：
+    # 舊版子元素僅以 groupIds=[<複合容器 id>] 與外框關聯；若使用者曾手動將其他元素編入同一 Excalidraw 群組，
+    # 刪除該舊版複合元素時亦會遵循群組刪除語意一併移除。
     legacy_composite_groups = {
         str(el.get("id") or "")
         for el in existing_list
@@ -509,13 +511,25 @@ def _removed_ids(
             parent = str(cdata.get("parent") or "")
             target = str(cdata.get("target") or "") if cdata.get("kind") == "highlight" else ""
             gids = set(el.get("groupIds") or [])
+            # 相容舊版 make_section 建立的無 customData.parent 標題文字（精確比對 <section_id>_title）
+            is_legacy_section_title = (
+                el.get("type") == "text"
+                and not container
+                and not parent
+                and eid.endswith("_title")
+                and bool(eid[:-6])
+                and eid[:-6] in to_remove
+            )
             if (
                 (container and container in to_remove)
                 or (parent and parent in to_remove)
                 or (target and target in to_remove)
+                or is_legacy_section_title
                 or bool(legacy_composite_groups & gids)
             ):
                 to_remove.add(eid)
+                if cdata.get("kind") in ("todo", "code"):
+                    legacy_composite_groups.add(eid)
                 changed = True
     return to_remove
 

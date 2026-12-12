@@ -198,6 +198,7 @@ class BoardStore:
         app_state: Optional[Dict[str, Any]] = None,
         viewport: Optional[Dict[str, Any]] = None,
         base_revision: Optional[int] = None,
+        min_revision: Optional[int] = None,
         force: bool = False,
         audit: Optional[Dict[str, Any]] = None,
         merge_on_conflict: Optional[Any] = None,
@@ -205,6 +206,7 @@ class BoardStore:
         return boardio.write_state(
             elements,
             base_revision=base_revision,
+            min_revision=min_revision,
             app_state=app_state,
             viewport=viewport,
             force=force,
@@ -373,14 +375,20 @@ _snapshot_seq = 0
 
 
 def take_snapshot() -> Optional[Path]:
-    """Create a board snapshot; returns None on failure (never a bogus path)."""
+    """Create a board snapshot; returns None on failure or corrupt state (never a bogus path)."""
     global _snapshot_seq
     try:
         with boardio.file_lock(BOARD_STATE_FILE):
+            raw_bytes = BOARD_STATE_FILE.read_bytes()
+            parsed, err = boardio._parse_state_bytes(raw_bytes)
+            if err is not None or parsed is None:
+                # 狀態檔已損毀時僅確保保留 .corrupt-*.json 備份，不寫入正式快照列表以免污染與擠占保留配額
+                boardio._backup_corrupt_file(BOARD_STATE_FILE, raw_bytes)
+                return None
             _snapshot_seq += 1
             ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             dest = SNAPSHOTS_DIR / ("board_%s_%s.json" % (ts, _snapshot_seq))
-            shutil.copy2(BOARD_STATE_FILE, dest)
+            boardio.write_bytes_atomic(dest, raw_bytes, mode=0o600)
     except OSError:
         # A failed snapshot must not be swallowed and still return dest: that
         # would point the audit record at a file that does not exist, making
@@ -1272,12 +1280,16 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
             status_code=400,
         )
     audit = None
+    force_min_revision: Optional[int] = None
     if payload.force:
         # force means a "whole replacement": it permanently overwrites the
         # elements of the other clients and of the AI.
         # A snapshot is taken before the overwrite, and an audit record is left
         # in the state file, so the state stays recoverable and traceable.
         snapshot = await run_in_threadpool(take_snapshot)
+        force_min_revision = await run_in_threadpool(
+            _known_revision_floor, payload.baseRevision
+        )
         audit = {
             "at": now_iso(),
             "snapshot": str(snapshot) if snapshot else None,
@@ -1325,6 +1337,7 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
             app_state=payload.appState,
             viewport=payload.viewport,
             base_revision=payload.baseRevision,
+            min_revision=force_min_revision,
             force=bool(payload.force),
             merge_on_conflict=_merge_on_conflict,
             audit=audit,
@@ -2000,6 +2013,20 @@ SNAPSHOT_NAME_RE = __import__("re").compile(
 )
 
 
+def _known_revision_floor(*candidates: Optional[int]) -> int:
+    """彙整候選版本號、語意拓撲與有效快照中的最大已知 revision，確保損毀復原後版本號單調遞增。"""
+    best = 0
+    for cand in candidates:
+        if isinstance(cand, int) and not isinstance(cand, bool) and cand > best:
+            best = cand
+    topo = read_json(BOARD_TOPOLOGY_FILE, None)
+    if isinstance(topo, dict) and boardio._is_valid_int_field(topo.get("revision")):
+        best = max(best, int(topo.get("revision") or 0))
+    for entry in _snapshot_entries():
+        best = max(best, int(entry.get("revision") or 0))
+    return best
+
+
 def _snapshot_entries() -> List[Dict[str, Any]]:
     entries: List[Dict[str, Any]] = []
     try:
@@ -2015,16 +2042,18 @@ def _snapshot_entries() -> List[Dict[str, Any]]:
             continue
         try:
             stat = path.stat()
+            raw_bytes = path.read_bytes()
         except OSError:
             continue
-        data = read_json(path, {})
-        elements = data.get("elements") if isinstance(data, dict) else []
-        elements = elements if isinstance(elements, list) else []
+        data, err = boardio._parse_state_bytes(raw_bytes)
+        if err is not None or data is None:
+            continue
+        elements = data.get("elements") or []
         entries.append({
             "name": path.name,
             "size": stat.st_size,
             "mtime": stat.st_mtime,
-            "revision": int((data or {}).get("revision") or 0),
+            "revision": int(data.get("revision") or 0),
             "element_count": len(elements),
         })
     return entries
@@ -2071,11 +2100,15 @@ async def restore_snapshot(request: Request, name: str) -> JSONResponse:
             "The snapshot content is not valid",
         )
     # A snapshot of the current state is taken before the restore -> the
-    # restore action itself is reversible.
+    # restore action itself is reversible (skipped automatically if current
+    # state is corrupt so corrupt data never enters the snapshot list).
     await run_in_threadpool(take_snapshot)
+    snapshot_rev = int(data.get("revision") or 0) if isinstance(data, dict) else 0
+    min_rev = await run_in_threadpool(_known_revision_floor, snapshot_rev)
     state = await run_in_threadpool(
         board_store.write,
         elements,
+        min_revision=min_rev,
         force=True,
         audit={"at": now_iso(), "reason": f"restore snapshot {name}", "snapshot": name},
     )

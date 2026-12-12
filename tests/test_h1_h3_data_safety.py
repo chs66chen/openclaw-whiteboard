@@ -167,19 +167,29 @@ def test_wb_task_done_uses_atomic_0600_write(tmp_path: Path) -> None:
 # H2 (#34): 損毀狀態檔偵測、備份與拒絕靜默覆蓋
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
-    "raw_content",
+    "raw_content,expected_min_rev",
     [
-        '{"revision": 3, "elements": [',
-        "",
-        '["not-an-object"]',
-        '{"revision": 1, "elements": "not-a-list"}',
+        ('{"revision": 3, "elements": [', 4),
+        ("", 1),
+        ('["not-an-object"]', 1),
+        ('{"revision": 1, "elements": "not-a-list"}', 2),
+        ('{"revision": 42}', 43),
+        ('{"revision": 3, "elements": null}', 4),
     ],
 )
 def test_corrupt_state_backs_up_and_refuses_overwrite(
-    tmp_path: Path, raw_content: str
+    tmp_path: Path, raw_content: str, expected_min_rev: int
 ) -> None:
     path = tmp_path / "board_state.json"
     path.write_text(raw_content, encoding="utf-8")
+
+    # 啟動時的 hash_version 遷移亦不得靜默改寫缺少 elements 或損毀的狀態檔
+    try:
+        migrated = boardio.migrate_hash_version(path)
+        assert migrated is False
+    except boardio.CorruptStateError:
+        pass
+    assert path.read_text(encoding="utf-8") == raw_content
 
     with pytest.raises(boardio.CorruptStateError) as exc_info:
         boardio.read_state(path)
@@ -200,9 +210,9 @@ def test_corrupt_state_backs_up_and_refuses_overwrite(
         boardio.write_state([_el()], base_revision=0, path=path)
     assert path.read_text(encoding="utf-8") == raw_content
 
-    # 明確 force=True 可復原寫入，同時保留損毀備份
+    # 明確 force=True 可復原寫入，同時保留損毀備份並維持單調遞增的 revision
     recovered = boardio.write_state([_el("ok1")], force=True, path=path)
-    assert recovered["revision"] == 1
+    assert recovered["revision"] == expected_min_rev
     assert [e["id"] for e in recovered["elements"]] == ["ok1"]
     assert backup.exists()
 
@@ -257,6 +267,10 @@ def test_server_and_restore_handle_corrupt_state(monkeypatch, tmp_path: Path) ->
         assert r_sync.status_code == 500
         assert server.BOARD_STATE_FILE.read_text(encoding="utf-8") == corrupt_raw
 
+        r_snaps_before = client.get("/api/board/snapshots", headers=AUTH)
+        assert r_snaps_before.status_code == 200
+        assert [s["name"] for s in r_snaps_before.json()["snapshots"]] == [snap_path.name]
+
         r_restore = client.post(
             f"/api/board/snapshots/{snap_path.name}/restore",
             headers=AUTH,
@@ -264,7 +278,13 @@ def test_server_and_restore_handle_corrupt_state(monkeypatch, tmp_path: Path) ->
         assert r_restore.status_code == 200, r_restore.text
         restored = boardio.read_state(server.BOARD_STATE_FILE)
         assert [e["id"] for e in restored["elements"]] == ["good1"]
+        assert restored["revision"] == 6, "還原後 revision 應單調遞增（> 5），不得回退至 1"
         assert list(tmp_path.glob("board_state.corrupt-*.json"))
+
+        # 損毀狀態下執行還原不得把損毀檔寫入正式快照列表
+        r_snaps_after = client.get("/api/board/snapshots", headers=AUTH)
+        assert r_snaps_after.status_code == 200
+        assert [s["name"] for s in r_snaps_after.json()["snapshots"]] == [snap_path.name]
 
 
 def test_apply_board_reports_bilingual_error_on_corrupt_state(monkeypatch, tmp_path: Path) -> None:
@@ -369,3 +389,66 @@ def test_delete_cascades_legacy_todo_without_parent_field(monkeypatch, tmp_path:
     for el in todo_els:
         assert els[el["id"]]["isDeleted"] is True
     assert els["tdold_sibling"]["isDeleted"] is False
+
+
+def test_delete_cascades_legacy_section_title_without_parent(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """舊版 make_section 建立的標題無 customData.parent，刪除分區時應精確級聯刪除 <id>_title 且不誤刪相近前綴。"""
+    _patch_paths(monkeypatch, tmp_path)
+    sec1_els = elements.make_section("sec1", "sec1_title", 0, 0, 600, 400, "舊分區")
+    # 模擬 PR 前舊資料：移除標題上的 customData.parent
+    for el in sec1_els:
+        if el["id"] == "sec1_title":
+            el.pop("customData", None)
+    unrelated = [
+        elements.text("sec1_title_note", 20, 20, 120, 30, "不該被刪的備註"),
+        elements.text("sec2_title_note", 20, 60, 120, 30, "另一備註"),
+        _el("sec_pricing"),
+        _el("st_a"),
+    ]
+    boardio.write_state(sec1_els + unrelated, path=server.BOARD_STATE_FILE)
+
+    apply_board.apply_spec({"operations": [{"op": "delete", "id": "sec1"}]})
+    els = _by_id(boardio.read_state(server.BOARD_STATE_FILE)["elements"])
+    assert els["sec1"]["isDeleted"] is True
+    assert els["sec1_title"]["isDeleted"] is True
+    for keep_id in ("sec1_title_note", "sec2_title_note", "sec_pricing", "st_a"):
+        assert els[keep_id]["isDeleted"] is False, f"{keep_id} 不應被誤刪"
+
+
+def test_delete_cascades_indirectly_deleted_legacy_todo_and_code(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """當舊版 todo/code 容器經由外層 containerId 被間接刪除時，固定點迴圈應動態擴展 groupIds 並刪除所有子元素。"""
+    _patch_paths(monkeypatch, tmp_path)
+    outer = _el("outer_box")
+    todo_els = blocks.make_todo_list("td_nested", [{"text": "子項", "done": True}], title="內嵌待辦")
+    code_els = blocks.make_code_block("cd_nested", "x = 1", x=50, y=50)
+    for el in todo_els:
+        if el["id"] == "td_nested":
+            el["containerId"] = "outer_box"
+        else:
+            el.pop("customData", None)
+    for el in code_els:
+        if el["id"] == "cd_nested":
+            el["containerId"] = "outer_box"
+        else:
+            el.pop("customData", None)
+    keep_el = _el("unrelated_box")
+    boardio.write_state([outer] + todo_els + code_els + [keep_el], path=server.BOARD_STATE_FILE)
+
+    apply_board.apply_spec({"operations": [{"op": "delete", "id": "outer_box"}]})
+    els = _by_id(boardio.read_state(server.BOARD_STATE_FILE)["elements"])
+    assert els["outer_box"]["isDeleted"] is True
+    for el in todo_els + code_els:
+        assert els[el["id"]]["isDeleted"] is True, f"{el['id']} 應經固定點擴展級聯刪除"
+    assert els["unrelated_box"]["isDeleted"] is False
+
+
+def test_frontend_handles_corrupt_state_error_responses() -> None:
+    """前端 API.state 與同步處理應檢查 HTTP 錯誤 / corrupt 旗標並透過雙語 pickMsg 提示使用者。"""
+    html = (PROJECT / "frontend" / "board.html").read_text(encoding="utf-8")
+    assert "!r.ok || (j && j.corrupt)" in html
+    assert "err.body && err.body.corrupt" in html
+    assert "res.body && res.body.corrupt" in html

@@ -955,14 +955,45 @@ def _parse_state_bytes(raw_bytes: bytes) -> Tuple[Optional[Dict[str, Any]], Opti
         return None, str(exc)
     if not isinstance(raw, dict):
         return None, "state root must be a JSON object"
-    raw_elements = raw.get("elements")
-    if raw_elements is not None and not isinstance(raw_elements, list):
+    if "elements" not in raw or not isinstance(raw.get("elements"), list):
         return None, "elements must be a JSON array"
     if not _is_valid_int_field(raw.get("revision")):
         return None, "revision must be an integer"
     if not _is_valid_int_field(raw.get("hash_version")):
         return None, "hash_version must be an integer"
     return raw, None
+
+
+_SALVAGE_REV_RE = __import__("re").compile(r'"revision"\s*:\s*(\d{1,9})\b')
+
+
+def _salvage_revision_hint(path: Path) -> int:
+    """從損毀的狀態檔或同目錄的 board_topology.json 盡力提取最後已知 revision，避免強制復原時版本號倒退回 1。"""
+    best = 0
+    path = Path(path)
+    try:
+        text = path.read_bytes().decode("utf-8", errors="ignore")
+    except OSError:
+        text = ""
+    if text:
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and _is_valid_int_field(parsed.get("revision")):
+                val = int(parsed.get("revision") or 0)
+                if 0 <= val <= 1_000_000_000:
+                    best = max(best, val)
+        except Exception:  # noqa: BLE001
+            pass
+        match = _SALVAGE_REV_RE.search(text)
+        if match:
+            best = max(best, int(match.group(1)))
+    topo_path = path.parent / "board_topology.json"
+    topo = read_json(topo_path, None)
+    if isinstance(topo, dict) and _is_valid_int_field(topo.get("revision")):
+        val = int(topo.get("revision") or 0)
+        if 0 <= val <= 1_000_000_000:
+            best = max(best, val)
+    return best
 
 
 def _backup_corrupt_file(path: Path, raw_bytes: Optional[bytes] = None) -> Optional[Path]:
@@ -1085,6 +1116,8 @@ def migrate_hash_version(path: Path = BOARD_STATE_FILE) -> bool:
         raw = read_json(path, None, strict=True)
         if raw is None or not isinstance(raw, dict):
             return False
+        if "elements" not in raw or not isinstance(raw.get("elements"), list):
+            return False
         if int(raw.get("hash_version") or 0) == HASH_VERSION:
             return False
         elements = normalize_elements(raw.get("elements") or [])
@@ -1100,6 +1133,7 @@ def write_state(
     elements: Optional[Iterable[Dict[str, Any]]] = None,
     *,
     base_revision: Optional[int] = None,
+    min_revision: Optional[int] = None,
     app_state: Optional[Dict[str, Any]] = None,
     viewport: Optional[Dict[str, Any]] = None,
     force: bool = False,
@@ -1133,13 +1167,21 @@ def write_state(
     """
     path = Path(path)
     with file_lock(path):
+        recovered_from_corrupt = False
         try:
             current = read_state(path)
         except CorruptStateError:
             if not force:
                 raise
-            # 明確的強制覆寫／快照還原：損毀原檔已由 read_state 備份，以空基準重建
+            # 明確的強制覆寫／快照還原：損毀原檔已由 read_state 備份，以空基準重建並保留單調遞增的 revision 下界
+            recovered_from_corrupt = True
             current = _empty_state_result()
+            current["revision"] = max(
+                0,
+                _salvage_revision_hint(path),
+                int(base_revision or 0),
+                int(min_revision or 0),
+            )
         conflict = (
             not force
             and base_revision is not None
@@ -1212,6 +1254,7 @@ def write_state(
             and not app_changed
             and not view_changed
             and not current["tampered"]
+            and not recovered_from_corrupt
             and path.exists()
         ):
             # There is no change at all: the revision is not bumped and the
@@ -1237,8 +1280,9 @@ def write_state(
             state["appState"] = app_state
         if viewport is not None:
             state["viewport"] = viewport
-        state["revision"] = int(current["revision"]) + (
-            1 if (content_changed or not path.exists()) else 0
+        base_floor = max(int(current["revision"]), int(min_revision or 0))
+        state["revision"] = base_floor + (
+            1 if (content_changed or recovered_from_corrupt or not path.exists()) else 0
         )
         if audit:
             # An overwrite is a whole replacement, it permanently covers the
