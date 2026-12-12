@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(Path(__file__).resolve().parent.parent)))
 sys.path.insert(0, str(Path(Path(__file__).resolve().parent.parent) / "scripts"))
+import boardio  # noqa: E402
 from wb_board import rebuild_topology  # noqa: E402
 
 DATA = Path(Path(__file__).resolve().parent.parent) / "data"
@@ -36,9 +37,7 @@ if only:
 topo["revision"] = 82
 topo["updated_at"] = "2026-11-23T21:12:00"
 
-tmp = OUT.with_name(OUT.name + ".tmp")
-tmp.write_text(json.dumps(topo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-tmp.replace(OUT)
+boardio.write_json_atomic(OUT, topo)
 
 print("=== 重建白板拓撲 (rebuild the whiteboard topology) ===")
 print("ELEMENTS", len(elements))
