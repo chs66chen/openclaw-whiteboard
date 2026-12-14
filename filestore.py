@@ -185,8 +185,9 @@ def prune_unreferenced(
                 created_ts = float(created) / 1000.0 if created else 0.0
             except (TypeError, ValueError):
                 created_ts = 0.0
-            # The file is only pruned when the created field is missing or the
-            # file is old enough; the too new ones are left alone
+            # The file is only pruned when it is old enough; a missing or zero
+            # `created` is treated as new and left alone, and so are the files
+            # that are too new.
             if not created_ts:
                 # The age cannot be determined (no created field): the file is
                 # treated as NEW and is never pruned. `merge_files` writes
