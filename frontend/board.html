@@ -1024,7 +1024,19 @@ var WB_CLIENT_ID = (function () {
 })();
 
 var API = {
-  state: function () { return fetch("/api/board/state", { credentials: "same-origin" }).then(function (r) { return r.json(); }); },
+  state: function () {
+    return fetch("/api/board/state", { credentials: "same-origin" }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok || (j && j.corrupt)) {
+          var err = new Error((j && (j.error || j.detail)) || ("HTTP " + r.status));
+          err.status = r.status;
+          err.body = j;
+          throw err;
+        }
+        return j;
+      });
+    });
+  },
   portalUrl: function () {
     return fetch("/api/board/portal-url", { credentials: "same-origin" }).then(function (r) {
       if (!r.ok) { return { available: false }; }
@@ -1757,6 +1769,7 @@ function WhiteboardApp() {
       loadFailedRef.current = false;
       loadCompleted.current = true;
       loadRetryCount.current = 0;
+      setFailed(false);
       setRevision(data.revision || 0);
       if (!options.keepConflict) { setConflict(null); }
       // Safety net: if Excalidraw does not fire onChange because of the scene application (it may not fire when the content is identical),
@@ -1784,11 +1797,13 @@ function WhiteboardApp() {
       }, 1500);
       return data;
     }).catch(function (err) {
-      // Connection failure (server restarting, network interrupted…): keep the guard and disable automatic sync.
+      // 連線失敗或伺服器回報狀態檔損毀（HTTP 500 / corrupt: true）：維持保護鎖並停用自動同步
       loadCompleted.current = true;
       loadFailedRef.current = true;
+      setFailed(true);
       setStatusMsg("status.loadFailed");
-      flash(t("toast.loadFailedNoServer"));
+      var errBody = err && err.body;
+      flash(pickMsg(errBody, "error") || pickMsg(errBody, "detail") || t("toast.loadFailedNoServer"));
       throw err;
     });
   }, [applyRemoteScene, flash]);
@@ -1847,6 +1862,13 @@ function WhiteboardApp() {
             setFailed(false);
             setStatusMsg("status.aiUpdated");
             applyRemoteScene(excalidrawAPI.current, data);
+          }).catch(function (err) {
+            if (err && err.body && err.body.corrupt) {
+              loadFailedRef.current = true;
+              setFailed(true);
+              setStatusMsg("status.loadFailed");
+              flash(pickMsg(err.body, "error") || pickMsg(err.body, "detail") || t("toast.loadFailedNoServer"));
+            }
           });
         } else if (payload.event === "discussions_updated") {
           loadDiscussions();
@@ -1973,6 +1995,13 @@ function WhiteboardApp() {
             // The rejected files would otherwise disappear silently.
             flash(t("toast.fileErrors", { detail: fileErrorLine }));
           }
+        } else if (res.status >= 400) {
+          if (res.body && res.body.corrupt) {
+            loadFailedRef.current = true;
+          }
+          setFailed(true);
+          setStatusMsg("status.loadFailed");
+          flash(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.loadFailedNoServer"));
         }
         forcePending.current = false;
       });

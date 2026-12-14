@@ -61,14 +61,8 @@ def read_json(path: Path, default):
 
 
 def write_json_atomic(path: Path, data) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    """委派至 boardio.write_json_atomic（唯一暫存檔 + fsync + 0600 權限）。"""
+    boardio.write_json_atomic(path, data)
 
 
 def rebuild_topology(state, selected_ids):
