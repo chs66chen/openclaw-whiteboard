@@ -65,7 +65,7 @@ def _patch_board(monkeypatch, tmp_path):
 
 def _client(monkeypatch, tmp_path):
     _patch_board(monkeypatch, tmp_path)
-    return TestClient(server.app, base_url="http://127.0.0.1")
+    return TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
 
 
 def _seed(els):
@@ -378,30 +378,45 @@ def test_filestore_roundtrip_keeps_files_json_readable(tmp_path):
 # ---------------------------------------------------------------------------
 # #45  writes and swallowed errors are logged, tokens are not
 # ---------------------------------------------------------------------------
-def test_sync_and_errors_are_logged_without_tokens(monkeypatch, tmp_path, caplog):
-    caplog.set_level(logging.INFO)
-    with _client(monkeypatch, tmp_path) as client:
-        state = client.get("/api/board/state", headers=AUTH).json()
-        res = client.post(
-            "/api/board/sync",
-            headers=AUTH,
-            json={
-                "elements": state["elements"],
-                "appState": {"viewBackgroundColor": "#ffffff"},
-                "baseRevision": state["revision"],
-            },
-        )
-        assert res.status_code == 200
-    text = caplog.text
+def _whiteboard_log_text():
+    records = []
+
+    class _Handler(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage())
+
+    handler = _Handler()
+    server.logger.addHandler(handler)
+    return records, handler
+
+
+def test_sync_and_errors_are_logged_without_tokens(monkeypatch, tmp_path):
+    records, handler = _whiteboard_log_text()
+    try:
+        with _client(monkeypatch, tmp_path) as client:
+            state = client.get("/api/board/state", headers=AUTH).json()
+            res = client.post(
+                "/api/board/sync",
+                headers=AUTH,
+                json={
+                    "elements": state["elements"],
+                    "appState": {"viewBackgroundColor": "#ffffff"},
+                    "baseRevision": state["revision"],
+                },
+            )
+            assert res.status_code == 200
+    finally:
+        server.logger.removeHandler(handler)
+    text = "\n".join(records)
     assert "path=sync" in text
     assert TOKEN not in text
     assert "unit-test-token" not in text
 
 
-def test_watch_tasks_logs_unexpected_errors(monkeypatch, tmp_path, caplog):
+def test_watch_tasks_logs_unexpected_errors(monkeypatch, tmp_path):
     _patch_board(monkeypatch, tmp_path)
     monkeypatch.setattr(server, "TASK_WATCH_INTERVAL_SEC", 0.01)
-    caplog.set_level(logging.WARNING)
+    records, handler = _whiteboard_log_text()
 
     async def boom(*_a, **_k):
         raise RuntimeError("watch-boom")
@@ -420,8 +435,12 @@ def test_watch_tasks_logs_unexpected_errors(monkeypatch, tmp_path, caplog):
         except asyncio.CancelledError:
             pass
 
-    asyncio.run(scenario())
-    assert "watch-boom" in caplog.text or "watch_tasks" in caplog.text
+    try:
+        asyncio.run(scenario())
+    finally:
+        server.logger.removeHandler(handler)
+    text = "\n".join(records)
+    assert "watch-boom" in text or "watch_tasks" in text
 
 
 # ---------------------------------------------------------------------------
@@ -575,3 +594,135 @@ def test_protected_endpoints_require_auth(monkeypatch, tmp_path):
 def test_sha1_helper_still_stable():
     digest = hashlib.sha1(b"abc", usedforsecurity=False).hexdigest()
     assert digest == hashlib.sha1(b"abc").hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# PR #49 review follow-ups
+# ---------------------------------------------------------------------------
+def test_https_forwarded_proto_sets_secure_cookie_only_from_trusted_proxy(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        plain = client.get("/board", params={"token": TOKEN}, follow_redirects=False)
+        assert "secure" not in plain.headers.get("set-cookie", "").lower()
+        https = client.get(
+            "/board",
+            params={"token": TOKEN},
+            headers={"X-Forwarded-Proto": "https"},
+            follow_redirects=False,
+        )
+        assert "secure" in https.headers.get("set-cookie", "").lower()
+        canvas = client.get(
+            "/canvas",
+            params={"token": TOKEN},
+            headers={"X-Forwarded-Proto": "https"},
+            follow_redirects=False,
+        )
+        # Canvas may 404 when no output exists yet; the cookie is set only on redirect.
+        if canvas.status_code == 302:
+            assert "secure" in canvas.headers.get("set-cookie", "").lower()
+
+
+def test_board_token_guessing_is_rate_limited(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "AUTH_FAIL_LIMIT", 3)
+    with _client(monkeypatch, tmp_path) as client:
+        codes = [
+            client.get("/board", params={"token": "wrong-%d" % i}).status_code
+            for i in range(4)
+        ]
+        assert codes[:3] == [401, 401, 401]
+        assert codes[3] == 429
+        ok = client.get("/board", params={"token": TOKEN}, follow_redirects=False)
+        assert ok.status_code == 302
+
+
+def test_auth_failure_bucket_is_removed_when_empty(monkeypatch, tmp_path):
+    server._AUTH_FAILURES["stale"] = [time.time() - 120]
+    server._prune_auth_failures()
+    assert "stale" not in server._AUTH_FAILURES
+
+
+def test_extract_host_accepts_ipv6_and_rejects_unknown_names():
+    assert server._extract_host("[::1]:18790") == "::1"
+    assert server._host_allowed("[::1]:18790") is True
+    assert server._host_allowed("evil.example:443") is False
+    assert server._host_allowed("testserver") is True  # enabled by the test fixture
+
+
+def test_production_host_allow_list_does_not_hardcode_testserver(monkeypatch):
+    monkeypatch.delenv("WHITEBOARD_ALLOWED_HOSTS", raising=False)
+    assert server._host_allowed("testserver") is False
+
+
+def test_revision_base_rejects_bool_and_float(monkeypatch, tmp_path):
+    _patch_board(monkeypatch, tmp_path)
+    _seed(_sticky())
+    for bad in (True, 1.5):
+        with pytest.raises(apply_board.BilingualError):
+            apply_board.apply_spec({
+                "revision_base": bad,
+                "operations": [{"op": "update", "id": "st1", "text": "x"}],
+            })
+
+
+def test_export_accepts_english_and_reports_timeout(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        res = client.post("/api/board/export?lang=en", headers=AUTH)
+        assert res.status_code == 200
+        html = server.CANVAS_OUTPUT_FILE.read_text(encoding="utf-8")
+        assert "Whiteboard Deliverable Report" in html or "lang=\"en\"" in html
+
+        def boom(*_a, **_k):
+            raise subprocess.TimeoutExpired(cmd="wb_build_canvas.py", timeout=60)
+
+        monkeypatch.setattr(server.subprocess, "run", boom)
+        timed = client.post("/api/board/export", headers=AUTH)
+        assert timed.status_code == 504
+        body = timed.json()
+        assert "逾時" in body["detail"]
+        assert "timed out" in body["detail_en"]
+
+
+def test_prune_trash_keeps_the_newest_files(monkeypatch, tmp_path):
+    _patch_board(monkeypatch, tmp_path)
+    monkeypatch.setattr(server, "MAX_TRASH_FILES", 2)
+    for index in range(4):
+        path = server.TRASH_DIR / ("board_20260101_00000%d_000000_0001.json" % index)
+        path.write_text("{}", encoding="utf-8")
+    server._prune_trash()
+    left = sorted(p.name for p in server.TRASH_DIR.glob("board_*.json"))
+    assert len(left) == 2
+
+
+def test_chunked_oversized_body_is_rejected(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "MAX_REQUEST_BYTES", 32)
+    with _client(monkeypatch, tmp_path) as client:
+        res = client.post(
+            "/api/board/ask",
+            headers={**AUTH, "Content-Type": "application/json"},
+            content=b'{"prompt":"' + (b"a" * 80) + b'","selectedIds":[]}',
+        )
+        assert res.status_code == 413
+
+
+def test_protected_routes_are_enumerated(monkeypatch, tmp_path):
+    public = {
+        "/api/health",
+        "/vendor/{name:path}",
+        "/board",
+        "/canvas",
+        "/openapi.json",
+        "/docs",
+        "/docs/oauth2-redirect",
+        "/redoc",
+    }
+    with _client(monkeypatch, tmp_path) as client:
+        for route in server.app.routes:
+            path = getattr(route, "path", "")
+            methods = getattr(route, "methods", set()) or set()
+            if not path or path in public or path.startswith("/vendor"):
+                continue
+            method = "GET" if "GET" in methods else ("POST" if "POST" in methods else None)
+            if method is None:
+                continue
+            concrete = path.replace("{thread_id}", "missing").replace("{name}", "missing.json")
+            res = client.request(method, concrete, json={} if method == "POST" else None)
+            assert res.status_code in (401, 422), "%s %s -> %s" % (method, concrete, res.status_code)

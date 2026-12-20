@@ -577,6 +577,11 @@ def apply_spec(
                 "revision so the optimistic lock can run.",
             )
     else:
+        if isinstance(base, bool) or isinstance(base, float):
+            raise BilingualError(
+                "revision_base 必須是整數，目前是 %r。" % (base,),
+                "revision_base must be an integer, got %r." % (base,),
+            )
         try:
             base = int(base)
         except (TypeError, ValueError):

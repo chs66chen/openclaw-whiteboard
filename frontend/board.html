@@ -393,6 +393,8 @@ var I18N = {
     "status.disconnected": "連線中斷，{sec} 秒後重連",
     "status.contentConflict": "白板內容衝突，自動同步已暫停",
     "status.unsaved": "尚未儲存，正在重試…",
+    "status.unsavedStopped": "尚未儲存，已停止自動重試",
+    "status.authExpired": "權杖已失效，請重新整理或重新登入",
     "status.thinking": "OpenClaw 思考與繪製中…",
     "status.askFailed": "指令送出失敗",
     "status.queued": "已排隊（第 {pos} 位），前一項完成後自動執行",
@@ -410,6 +412,8 @@ var I18N = {
     "toast.loadFailedNoServer": "白板載入失敗：無法取得伺服器內容，自動同步已暫停；請按「重新載入」重試",
     "toast.conflictRemote": "白板已被其他端更新：可重新載入，或以本機內容覆蓋",
     "toast.unsaved": "自動儲存失敗，變更仍留在本機；請勿關閉分頁，系統會再試一次",
+    "toast.unsavedStopped": "自動儲存多次失敗，已停止重試；請勿關閉分頁",
+    "toast.authExpired": "權杖已失效，請重新整理頁面或重新輸入權杖",
     "toast.keptMissing": "本地場景缺少 {n} 個元素，伺服器已保留；請重新載入以取得完整內容",
     "toast.merged": "已合併其他端的變更（新增 {added}、更新 {updated} 個元素）",
     "toast.askFailed": "指令送出失敗：{detail}",
@@ -662,6 +666,8 @@ var I18N = {
     "status.disconnected": "Disconnected, reconnecting in {sec}s",
     "status.contentConflict": "Board content conflict, auto-sync is paused",
     "status.unsaved": "Not saved yet, retrying…",
+    "status.unsavedStopped": "Not saved; automatic retry has stopped",
+    "status.authExpired": "The token is no longer valid. Reload or sign in again",
     "status.thinking": "OpenClaw is thinking and drawing…",
     "status.askFailed": "Failed to send the command",
     "status.queued": "Queued (position {pos}); it runs after the previous one finishes",
@@ -679,6 +685,8 @@ var I18N = {
     "toast.loadFailedNoServer": "The board failed to load: could not fetch the server content; auto-sync is paused. Press \"Reload\" to retry.",
     "toast.conflictRemote": "The board was updated elsewhere: reload it, or overwrite it with the local content",
     "toast.unsaved": "Auto-save failed. The changes are still on this device; do not close the tab, a retry will follow",
+    "toast.unsavedStopped": "Auto-save failed several times and retrying has stopped; do not close the tab",
+    "toast.authExpired": "The token is no longer valid. Reload the page or enter the token again",
     "toast.keptMissing": "The local scene is missing {n} elements (kept by the server); reload to get the complete content",
     "toast.merged": "Merged changes from other clients (added {added}, updated {updated} elements)",
     "toast.askFailed": "Failed to send the command: {detail}",
@@ -1074,8 +1082,9 @@ var API = {
       body: JSON.stringify(body)
     }).then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); });
   },
-  exportCanvas: function () {
-    return fetch("/api/board/export", {
+  exportCanvas: function (lang) {
+    var query = lang ? ("?lang=" + encodeURIComponent(lang)) : "";
+    return fetch("/api/board/export" + query, {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -1920,23 +1929,75 @@ function WhiteboardApp() {
 
   var pendingSyncRef = useRef(null);
   var unsavedRef = useRef(false);
+  var retryCountRef = useRef(0);
+  var unsavedToastShownRef = useRef(false);
 
-  var markUnsaved = function (detail) {
+  var buildSyncBody = function (elements, appState, selected, force) {
+    var filesToSend = {};
+    var allFiles = sceneFiles(excalidrawAPI.current);
+    (elements || []).forEach(function (el) {
+      if (!el) { return; }
+      var fid = el.fileId;
+      if (!fid || uploadedFileIds.current[fid]) { return; }
+      var meta = allFiles[fid];
+      if (!meta || !meta.dataURL) { return; }
+      filesToSend[fid] = {
+        id: fid,
+        mimeType: meta.mimeType || "image/png",
+        dataURL: meta.dataURL,
+        created: meta.created || Date.now()
+      };
+    });
+    return {
+      elements: elements,
+      appState: { viewBackgroundColor: appState.viewBackgroundColor },
+      files: Object.keys(filesToSend).length ? filesToSend : undefined,
+      viewport: followIdRef.current ? undefined : {
+        scrollX: appState.scrollX || 0,
+        scrollY: appState.scrollY || 0,
+        zoom: appState.zoom ? appState.zoom.value : 1
+      },
+      selectedIds: selected,
+      baseRevision: lastKnownRevision.current,
+      force: !!force,
+      _filesToSend: filesToSend
+    };
+  };
+
+  var markUnsaved = function (detail, statusKey) {
     unsavedRef.current = true;
     setFailed(true);
-    setStatusMsg("status.unsaved");
-    flash(detail || t("toast.unsaved"));
+    setStatusMsg(statusKey || "status.unsaved");
+    if (!unsavedToastShownRef.current) {
+      unsavedToastShownRef.current = true;
+      flash(detail || t("toast.unsaved"));
+    }
+  };
+
+  var clearUnsaved = function () {
+    pendingSyncRef.current = null;
+    unsavedRef.current = false;
+    retryCountRef.current = 0;
+    unsavedToastShownRef.current = false;
+    setFailed(false);
   };
 
   var flushPendingSync = function () {
     var body = pendingSyncRef.current;
-    if (!body) { return; }
+    if (!body || conflictRef.current) { return; }
+    var raw = JSON.stringify(body);
+    // keepalive bodies are capped at 64 KiB; a larger board stays marked unsaved
+    // so beforeunload can still ask the user before leaving.
+    if (new Blob([raw]).size > 60 * 1024) {
+      unsavedRef.current = true;
+      return;
+    }
     try {
       fetch("/api/board/sync", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: raw,
         keepalive: true
       });
     } catch (err) {
@@ -1944,51 +2005,38 @@ function WhiteboardApp() {
     }
   };
 
+  var scheduleRetry = function (elements, appState, selected, force) {
+    if (retryCountRef.current >= 5) {
+      markUnsaved(t("toast.unsavedStopped"), "status.unsavedStopped");
+      return;
+    }
+    var delay = Math.min(30000, 2000 * Math.pow(2, retryCountRef.current));
+    retryCountRef.current += 1;
+    window.clearTimeout(syncTimer.current);
+    syncTimer.current = window.setTimeout(function () {
+      scheduleSync(elements, appState, selected, force);
+    }, delay);
+  };
+
   var scheduleSync = useCallback(function (elements, appState, selected, force) {
     if (conflictRef.current && !force) { return; }
     // When the load failed, automatic sync is forbidden: the local scene is unreliable and sending it back would overwrite the server content.
     if (loadFailedRef.current && !force) { return; }
+    var pendingBody = buildSyncBody(elements, appState, selected, force);
+    var filesToSend = pendingBody._filesToSend || {};
+    delete pendingBody._filesToSend;
+    pendingSyncRef.current = pendingBody;
+    unsavedRef.current = true;
     window.clearTimeout(syncTimer.current);
     syncTimer.current = window.setTimeout(function () {
-      // Newly appearing image files must be uploaded (the elements only carry a fileId, the content is sent separately)
-      // Only files that "have not been uploaded yet and are referenced by an element" are sent, so that every sync does not carry the whole base64 package.
-      var filesToSend = {};
-      var allFiles = sceneFiles(excalidrawAPI.current);
-      (elements || []).forEach(function (el) {
-        if (!el) { return; }
-        var fid = el.fileId;
-        if (!fid || uploadedFileIds.current[fid]) { return; }
-        var meta = allFiles[fid];
-        if (!meta || !meta.dataURL) { return; }
-        filesToSend[fid] = {
-          id: fid,
-          mimeType: meta.mimeType || "image/png",
-          dataURL: meta.dataURL,
-          created: meta.created || Date.now()
-        };
-      });
-      var syncBody = {
-        elements: elements,
-        appState: { viewBackgroundColor: appState.viewBackgroundColor },
-        files: Object.keys(filesToSend).length ? filesToSend : undefined,
-        // Follow mode: the local viewport is passively following, so sending it would overwrite the followed user's viewport (and vice versa) → skip
-        viewport: followIdRef.current ? undefined : {
-          scrollX: appState.scrollX || 0,
-          scrollY: appState.scrollY || 0,
-          zoom: appState.zoom ? appState.zoom.value : 1
-        },
-        selectedIds: selected,
-        baseRevision: lastKnownRevision.current,
-        force: !!force
-      };
-      pendingSyncRef.current = syncBody;
+      var syncBody = pendingSyncRef.current || pendingBody;
       API.sync(syncBody).then(function (res) {
         if (res.status === 409) {
-          // Keep the local scene (without losing unsaved changes), pause automatic sync and let the user choose how to handle it
+          // Keep the local scene, but do not flush the conflicting payload on unload.
+          clearUnsaved();
           conflictRef.current = true;
           var remoteRev = (res.body && res.body.revision) || null;
           if (remoteRev) {
-            // The client's base revision must match, otherwise the version shown in the UI differs from what the client believes
             lastKnownRevision.current = remoteRev;
             setRevision(remoteRev);
           }
@@ -1998,24 +2046,20 @@ function WhiteboardApp() {
           return;
         }
         if (res.status < 400 && res.body && res.body.revision) {
-          pendingSyncRef.current = null;
-          unsavedRef.current = false;
+          clearUnsaved();
+          setStatusMsg("status.connected");
           lastKnownRevision.current = res.body.revision;
           setRevision(res.body.revision);
           Object.keys(filesToSend).forEach(function (fid) {
             uploadedFileIds.current[fid] = true;
           });
           if (res.body.kept_missing) {
-            // The server kept elements that "the local scene is missing and that are not marked as deleted":
-            // this means the local scene is incomplete (common after a load failure); prompt the user to reload.
             flash(
               t("toast.keptMissing", { n: res.body.kept_missing })
             );
             loadState();
           }
           if (res.body.merged) {
-            // Element-level merge: the server side may already contain new elements from another client,
-            // so the local scene is stale → immediately reload the authoritative state to avoid a wholesale overwrite on the next round.
             var stats = res.body.merge_stats || {};
             var added = (stats.added || []).length;
             var updated = (stats.updated || []).length;
@@ -2027,30 +2071,25 @@ function WhiteboardApp() {
           var fileErrors = (res.body.file_stats || {}).file_errors;
           var fileErrorLine = fileErrorText(fileErrors);
           if (fileErrorLine) {
-            // The rejected files would otherwise disappear silently.
             flash(t("toast.fileErrors", { detail: fileErrorLine }));
           }
+        } else if (res.body && res.body.corrupt) {
+          loadFailedRef.current = true;
+          setFailed(true);
+          setStatusMsg("status.loadFailed");
+          flash(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.loadFailedNoServer"));
+        } else if (res.status === 401 || res.status === 403) {
+          markUnsaved(t("toast.authExpired"), "status.authExpired");
+        } else if (res.status === 400 || res.status === 413 || res.status === 422 || res.status === 428) {
+          markUnsaved(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.unsaved"), "status.unsavedStopped");
         } else if (res.status >= 400) {
-          if (res.body && res.body.corrupt) {
-            loadFailedRef.current = true;
-            setFailed(true);
-            setStatusMsg("status.loadFailed");
-            flash(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.loadFailedNoServer"));
-          } else {
-            markUnsaved(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.unsaved"));
-            window.clearTimeout(syncTimer.current);
-            syncTimer.current = window.setTimeout(function () {
-              scheduleSync(elements, appState, selected, force);
-            }, 2000);
-          }
+          markUnsaved(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.unsaved"));
+          scheduleRetry(elements, appState, selected, force);
         }
         forcePending.current = false;
       }).catch(function () {
         markUnsaved(t("toast.unsaved"));
-        window.clearTimeout(syncTimer.current);
-        syncTimer.current = window.setTimeout(function () {
-          scheduleSync(elements, appState, selected, force);
-        }, 2000);
+        scheduleRetry(elements, appState, selected, force);
         forcePending.current = false;
       });
     }, 700);
@@ -2146,7 +2185,15 @@ function WhiteboardApp() {
     setFailed(false);
     setStatusMsg("status.toProduct");
     pendingSync.current = true;
-    API.exportCanvas().then(function (res) {
+    API.exportCanvas(currentLang()).then(function (res) {
+      if (res.status < 400 && res.body && res.body.status === "done") {
+        pendingSync.current = false;
+        setBusy(false);
+        setCanvasReady(true);
+        setStatusMsg("status.canvasReady");
+        window.open("/canvas", "_blank", "noopener");
+        return;
+      }
       if (res.status >= 400) {
         pendingSync.current = false;
         setBusy(false);
@@ -2154,6 +2201,12 @@ function WhiteboardApp() {
         setStatusMsg("status.toProductFailed");
         flash(t("toast.toProductFailed"));
       }
+    }).catch(function () {
+      pendingSync.current = false;
+      setBusy(false);
+      setFailed(true);
+      setStatusMsg("status.toProductFailed");
+      flash(t("toast.toProductFailed"));
     });
   }, [flash]);
 

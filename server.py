@@ -32,7 +32,7 @@ import httpx
 from fastapi import Body, FastAPI, Request, Response
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -49,13 +49,19 @@ from elements import (  # noqa: E402
 
 import boardio  # noqa: E402
 
+_level_name = os.getenv("WHITEBOARD_LOG_LEVEL", "INFO").upper()
+_level = getattr(logging, _level_name, None)
+if not isinstance(_level, int):
+    _level = logging.INFO
 logger = logging.getLogger("whiteboard")
-logger.setLevel(os.getenv("WHITEBOARD_LOG_LEVEL", "INFO").upper())
-if not logging.getLogger().handlers:
-    logging.basicConfig(
-        level=logger.level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+logger.setLevel(_level)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
     )
+    logger.addHandler(_handler)
+logger.propagate = False
 import blocks  # noqa: E402
 import discussions  # noqa: E402
 import embeds  # noqa: E402
@@ -96,7 +102,9 @@ MAX_REQUEST_BYTES = 48 * 1024 * 1024
 MAX_TEXT_FIELD = 20000
 AUTH_FAIL_WINDOW_SEC = 60
 AUTH_FAIL_LIMIT = 30
+AUTH_FAIL_MAX_KEYS = 1024
 _AUTH_FAILURES: Dict[str, List[float]] = {}
+_last_task_done_warning: Optional[Tuple[Any, str]] = None
 SECTION_MIN_W = 520
 SECTION_MIN_H = 360
 # Fallback title of a section frame without a title text element.
@@ -404,7 +412,7 @@ def take_snapshot() -> Optional[Path]:
                 return None
             _snapshot_seq += 1
             ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            dest = SNAPSHOTS_DIR / ("board_%s_%s.json" % (ts, _snapshot_seq))
+            dest = SNAPSHOTS_DIR / ("board_%s_%04d.json" % (ts, _snapshot_seq))
             boardio.write_bytes_atomic(dest, raw_bytes, mode=0o600)
             logger.info("snapshot created name=%s", dest.name)
     except OSError:
@@ -461,7 +469,9 @@ def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
     _prune_trash()
 
 
-def _prune_trash(keep: int = MAX_TRASH_FILES) -> None:
+def _prune_trash(keep: Optional[int] = None) -> None:
+    if keep is None:
+        keep = MAX_TRASH_FILES
     try:
         files = sorted(TRASH_DIR.glob("board_*.json"), key=lambda p: p.name, reverse=True)
     except OSError:
@@ -646,7 +656,7 @@ async def pump_queue() -> Dict[str, Any]:
 async def watch_tasks() -> None:
     """Watch the task completion marker in the background and release the next
     task once it is done."""
-    global INFLIGHT, _next_retry_at
+    global INFLIGHT, _next_retry_at, _last_task_done_warning
     while True:
         await asyncio.sleep(TASK_WATCH_INTERVAL_SEC)
         try:
@@ -657,10 +667,13 @@ async def watch_tasks() -> None:
 
             done = await run_in_threadpool(read_json, TASK_DONE_FILE, {})
             if not isinstance(done, dict):
-                logger.warning(
-                    "task_done.json is not an object (%s); ignoring the completion marker",
-                    type(done).__name__,
-                )
+                warn_key = (INFLIGHT.get("task_id"), type(done).__name__)
+                if warn_key != _last_task_done_warning:
+                    logger.warning(
+                        "task_done.json is not an object (%s); ignoring the completion marker",
+                        type(done).__name__,
+                    )
+                    _last_task_done_warning = warn_key
                 done = {}
             if done.get("task_id") == INFLIGHT["task_id"]:
                 update_job(
@@ -736,20 +749,39 @@ _TAILSCALE_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILSCALE_V6 = ipaddress.ip_network("fd00::/8")
 
 
+def _extract_host(raw: str) -> str:
+    """Return the host part of a Host or X-Forwarded-Host value.
+
+    Handles IPv4 ``host:port``, IPv6 ``[addr]:port``, bare IPv6, and a
+    comma-separated forwarding list (the first value wins).
+    """
+    text = (raw or "").split(",")[0].strip()
+    if not text:
+        return ""
+    if text.startswith("["):
+        end = text.find("]")
+        if end == -1:
+            return ""
+        return text[1:end].strip().lower()
+    if text.count(":") == 1:
+        return text.split(":", 1)[0].strip().lower()
+    return text.lower()
+
+
 def _host_allowed(host: str) -> bool:
     """Whether a Host / X-Forwarded-Host value is acceptable for this service."""
-    name = (host or "").strip().strip("[]").lower()
+    name = _extract_host(host)
     if not name:
         return False
-    allowed = {"127.0.0.1", "localhost", "::1", "testserver"}
+    allowed = {"127.0.0.1", "localhost", "::1"}
     for raw in (
-        os.getenv("WHITEBOARD_BIND_HOSTS", ""),
+        os.getenv("WHITEBOARD_BIND_HOSTS", "127.0.0.1"),
         os.getenv("WHITEBOARD_ALLOWED_HOSTS", ""),
     ):
         for item in raw.split(","):
-            item = item.strip().lower()
-            if item:
-                allowed.add(item)
+            extracted = _extract_host(item) or item.strip().lower()
+            if extracted:
+                allowed.add(extracted)
     if name in allowed:
         return True
     if name.endswith(".ts.net"):
@@ -758,7 +790,7 @@ def _host_allowed(host: str) -> bool:
         ip = ipaddress.ip_address(name)
     except ValueError:
         return False
-    if ip.is_loopback or ip.is_private:
+    if ip.is_loopback:
         return True
     if ip.version == 4 and ip in _TAILSCALE_V4:
         return True
@@ -825,32 +857,67 @@ def request_via_trusted_proxy(request: Request) -> bool:
     forwarded_proto = (request.headers.get("x-forwarded-proto") or "").strip()
     if not forwarded_host or not forwarded_proto:
         return False
-    # A forwarded request is accepted only when the advertised host is one
-    # this deployment is willing to serve. This blocks a local process from
-    # inventing an arbitrary Host and walking through the legacy proxy path.
-    host_only = forwarded_host.split(":")[0].strip("[]").lower()
-    return _host_allowed(host_only)
+    # The advertised host must be one this deployment is willing to serve.
+    # Legacy mode still trusts forwarding headers from a loopback peer, so a
+    # local process can present an allowed host and skip the whiteboard token.
+    # Closing that path requires WHITEBOARD_PROXY_SECRET (strict mode).
+    return _host_allowed(_extract_host(forwarded_host))
 
 
 def _client_ip(request: Request) -> str:
+    if _peer_is_trusted_proxy(request):
+        forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
     client = request.client
     if client is None:
         return "unknown"
     return (client.host or "unknown").strip() or "unknown"
 
 
+def _prune_auth_failures(now: Optional[float] = None) -> None:
+    now = time.time() if now is None else now
+    empty = []
+    for key, stamps in list(_AUTH_FAILURES.items()):
+        kept = [ts for ts in stamps if now - ts < AUTH_FAIL_WINDOW_SEC]
+        if kept:
+            _AUTH_FAILURES[key] = kept
+        else:
+            empty.append(key)
+    for key in empty:
+        _AUTH_FAILURES.pop(key, None)
+    if len(_AUTH_FAILURES) > AUTH_FAIL_MAX_KEYS:
+        oldest = sorted(
+            _AUTH_FAILURES,
+            key=lambda key: min(_AUTH_FAILURES[key]) if _AUTH_FAILURES[key] else 0,
+        )
+        for key in oldest[: len(_AUTH_FAILURES) - AUTH_FAIL_MAX_KEYS]:
+            _AUTH_FAILURES.pop(key, None)
+
+
 def _auth_rate_limited(request: Request) -> bool:
     now = time.time()
     key = _client_ip(request)
     stamps = [ts for ts in _AUTH_FAILURES.get(key, []) if now - ts < AUTH_FAIL_WINDOW_SEC]
-    _AUTH_FAILURES[key] = stamps
+    if stamps:
+        _AUTH_FAILURES[key] = stamps
+    else:
+        _AUTH_FAILURES.pop(key, None)
     return len(stamps) >= AUTH_FAIL_LIMIT
 
 
 def _record_auth_failure(request: Request) -> None:
+    _prune_auth_failures()
     key = _client_ip(request)
     _AUTH_FAILURES.setdefault(key, []).append(time.time())
     logger.warning("authentication failed ip=%s path=%s", key, request.url.path)
+
+
+def _request_is_authenticated(request: Request) -> bool:
+    token = extract_token(request)
+    if token and safe_eq(token, BOARD_TOKEN):
+        return True
+    return request_via_trusted_proxy(request)
 
 
 def require_auth(request: Request) -> None:
@@ -860,19 +927,16 @@ def require_auth(request: Request) -> None:
             "WHITEBOARD_TOKEN 未設定，服務尚未完成初始化",
             "WHITEBOARD_TOKEN is not set, the service is not initialized yet",
         )
+    # A valid credential is accepted even when this address recently failed,
+    # so one bad client behind a shared proxy cannot lock out a signed-in user.
+    if _request_is_authenticated(request):
+        return
     if _auth_rate_limited(request):
         raise _bilingual_detail(
             429,
             "驗證失敗次數過多，請稍後再試",
             "Too many failed authentication attempts, please try again later",
         )
-    token = extract_token(request)
-    if token and safe_eq(token, BOARD_TOKEN):
-        return
-    # Forwarded by the local trusted proxy (OpenClaw Portal): the Gateway side
-    # already verified the bearer token.
-    if request_via_trusted_proxy(request):
-        return
     _record_auth_failure(request)
     raise _bilingual_detail(401, "需要白板存取權杖", "The whiteboard access token is required")
 
@@ -1141,11 +1205,7 @@ if ALLOWED_ORIGINS:
 
 @app.middleware("http")
 async def _guard_host_and_size(request: Request, call_next):
-    host_header = (request.headers.get("host") or "").strip()
-    host_only = host_header.split(":")[0].strip("[]").lower()
-    if host_header.startswith("["):
-        # IPv6 Host is written as [::1]:18790
-        host_only = host_header[1:].split("]")[0].lower()
+    host_only = _extract_host(request.headers.get("host") or "")
     if not _host_allowed(host_only):
         logger.warning("rejected untrusted host header")
         return JSONResponse(
@@ -1174,6 +1234,15 @@ async def _guard_host_and_size(request: Request, call_next):
                 },
                 status_code=400,
             )
+    body = await request.body()
+    if len(body) > MAX_REQUEST_BYTES:
+        return JSONResponse(
+            {
+                "detail": "請求內容超過大小上限",
+                "detail_en": "The request body is over the size limit",
+            },
+            status_code=413,
+        )
     return await call_next(request)
 
 
@@ -1281,25 +1350,31 @@ button{width:100%;padding:.6rem;background:#1971c2;color:#fff;border:0;border-ra
 </form></body></html>"""
 
 
-def _set_token_cookie(resp: Response) -> None:
+def _set_token_cookie(resp: Response, request: Request) -> None:
     """Set the session cookie of the whiteboard.
 
     The cookie is http only, so that the JavaScript of the page cannot read
-    it, and "strict", so that it is not sent along with a cross site
-    request.
+    it. SameSite=Lax keeps the cookie on a top-level navigation from the
+    sandboxed canvas page, while cross-site POST requests still omit it.
     """
-    secure = False
-    # The cookie is marked Secure only on HTTPS so a plain loopback session
-    # keeps working. LAN deployments should terminate TLS in front of the board.
-    request = getattr(resp, "_wb_request", None)
-    if request is not None:
-        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
-        secure = proto == "https"
+    proto = (request.url.scheme or "").lower()
+    # Trust X-Forwarded-Proto only from the local reverse proxy. A direct
+    # client must not be able to mark the cookie Secure on plain HTTP, and a
+    # forged header must not be able to drop Secure on HTTPS.
+    if _peer_is_trusted_proxy(request):
+        forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if forwarded:
+            proto = forwarded
+    secure = proto == "https"
     resp.set_cookie(
         "wb_token",
         BOARD_TOKEN,
         httponly=True,
-        samesite="strict",
+        # Lax, not Strict: /canvas is sandboxed, so a click from that page to
+        # /board is a cross-site top-level navigation. Strict would drop the
+        # cookie and send the user back to the token form. Lax still withholds
+        # the cookie from cross-site POST requests.
+        samesite="lax",
         secure=secure,
         max_age=60 * 60 * 24 * 30,
         path="/",
@@ -1323,6 +1398,14 @@ async def serve_board(request: Request, token: Optional[str] = None) -> Response
         # the bearer token).
         authorized = True
     if not authorized:
+        if token:
+            if _auth_rate_limited(request):
+                return HTMLResponse(
+                    "驗證失敗次數過多，請稍後再試 / Too many failed authentication attempts, please try again later",
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                )
+            _record_auth_failure(request)
         return HTMLResponse(TOKEN_PAGE, status_code=401)
     board_file = FRONTEND_DIR / "board.html"
     if not board_file.exists():
@@ -1339,22 +1422,15 @@ async def serve_board(request: Request, token: Optional[str] = None) -> Response
         resp = RedirectResponse("/board", status_code=302)
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Cache-Control"] = "no-store"
-        _set_token_cookie(resp)
+        _set_token_cookie(resp, request)
         return resp
     resp = HTMLResponse(board_file.read_text(encoding="utf-8"))
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Cache-Control"] = "no-store"
     if cookie_ok:
         # The session is refreshed on every visit.
-        _set_token_cookie(resp)
+        _set_token_cookie(resp, request)
     return resp
-
-
-_VENDOR_FILES = {
-    "react.production.min.js": "application/javascript",
-    "react-dom.production.min.js": "application/javascript",
-    "excalidraw.production.min.js": "application/javascript",
-}
 
 
 _VENDOR_TYPES = {
@@ -1383,8 +1459,8 @@ async def serve_vendor(name: str) -> Response:
             "找不到前端資源",
             "The frontend asset was not found",
         )
-    return Response(
-        content=path.read_bytes(),
+    return FileResponse(
+        path,
         media_type=media,
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
@@ -1402,6 +1478,15 @@ async def serve_canvas(request: Request, token: Optional[str] = None) -> Respons
     if not token_ok:
         # Without a valid query token, fall back to the header / cookie
         # authentication (no degradation of the existing behaviour).
+        if token and not _request_is_authenticated(request):
+            if _auth_rate_limited(request):
+                raise _bilingual_detail(
+                    429,
+                    "驗證失敗次數過多，請稍後再試",
+                    "Too many failed authentication attempts, please try again later",
+                )
+            _record_auth_failure(request)
+            raise _bilingual_detail(401, "需要白板存取權杖", "The whiteboard access token is required")
         require_auth(request)
     if not CANVAS_OUTPUT_FILE.exists():
         raise _bilingual_detail(
@@ -1415,13 +1500,15 @@ async def serve_canvas(request: Request, token: Optional[str] = None) -> Respons
         resp = RedirectResponse("/canvas", status_code=302)
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Cache-Control"] = "no-store"
-        _set_token_cookie(resp)
+        _set_token_cookie(resp, request)
         return resp
     resp = HTMLResponse(CANVAS_OUTPUT_FILE.read_text(encoding="utf-8"))
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Cache-Control"] = "no-store"
+    # allow-top-navigation-by-user-activation lets the canvas nav open /board.
+    # The sandbox still omits allow-same-origin, so the document stays opaque.
     resp.headers["Content-Security-Policy"] = (
-        "sandbox allow-scripts; default-src 'none'; "
+        "sandbox allow-scripts allow-top-navigation-by-user-activation; default-src 'none'; "
         "style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
     )
     return resp
@@ -1783,30 +1870,51 @@ async def submit_board_comments(request: Request, payload: CommentBatchPayload) 
 
 
 @app.post("/api/board/export")
-async def export_board_to_canvas(request: Request) -> JSONResponse:
+async def export_board_to_canvas(request: Request, lang: str = "zh-TW") -> JSONResponse:
     require_auth(request)
+    if lang not in ("zh-TW", "en"):
+        raise _bilingual_detail(
+            400,
+            "lang 只接受 zh-TW 或 en",
+            "lang must be zh-TW or en",
+        )
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
         await run_in_threadpool(rebuild_topology, state, [])
     script = BASE_DIR / "scripts" / "wb_build_canvas.py"
-    proc = await run_in_threadpool(
-        subprocess.run,
-        [
-            sys.executable,
-            str(script),
-            "--topology",
-            str(BOARD_TOPOLOGY_FILE),
-            "--state",
-            str(BOARD_STATE_FILE),
-            "--out",
-            str(CANVAS_OUTPUT_FILE),
-            "--lang",
-            "zh-TW",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    try:
+        proc = await run_in_threadpool(
+            subprocess.run,
+            [
+                sys.executable,
+                str(script),
+                "--topology",
+                str(BOARD_TOPOLOGY_FILE),
+                "--state",
+                str(BOARD_STATE_FILE),
+                "--out",
+                str(CANVAS_OUTPUT_FILE),
+                "--lang",
+                lang,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("canvas build timed out")
+        raise _bilingual_detail(
+            504,
+            "成品畫布建置逾時",
+            "The finished canvas build timed out",
+        )
+    except OSError:
+        logger.warning("canvas build failed to start", exc_info=True)
+        raise _bilingual_detail(
+            500,
+            "成品畫布建置失敗",
+            "The finished canvas could not be built",
+        )
     if proc.returncode != 0 or not CANVAS_OUTPUT_FILE.exists():
         logger.warning("canvas build failed code=%s", proc.returncode)
         raise _bilingual_detail(
@@ -1815,6 +1923,7 @@ async def export_board_to_canvas(request: Request) -> JSONResponse:
             "The finished canvas could not be built",
         )
     logger.info("board write path=export canvas=%s", CANVAS_OUTPUT_FILE.name)
+    EVENT_BUS.publish("canvas_updated", {"ts": _mtime(CANVAS_OUTPUT_FILE)})
     return JSONResponse({
         "ok": True,
         "status": "done",

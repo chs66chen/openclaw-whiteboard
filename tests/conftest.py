@@ -12,6 +12,13 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _allow_test_client_host(monkeypatch):
+    # Starlette TestClient sends Host: testserver. Production code does not
+    # hard-code that name; tests opt in through the allow-list environment.
+    monkeypatch.setenv("WHITEBOARD_ALLOWED_HOSTS", "testserver")
+
+
+@pytest.fixture(autouse=True)
 def _reset_auth_failures():
     try:
         import server
