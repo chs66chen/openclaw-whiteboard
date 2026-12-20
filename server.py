@@ -1,6 +1,6 @@
 """OpenClaw interactive whiteboard backend (FastAPI).
 
-Design highlights (see docs/SPEC.md):
+Design highlights (see docs/DESIGN.md):
 - revision optimistic lock: the frontend syncs with baseRevision, a mismatch
   returns 409 so AI edits are never silently overwritten.
 - dedicated hook mapping wakes the agent: POST /hooks/whiteboard (see
@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import time
 import uuid
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +32,7 @@ import httpx
 from fastapi import Body, FastAPI, Request, Response
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,6 +48,20 @@ from elements import (  # noqa: E402
 )
 
 import boardio  # noqa: E402
+
+_level_name = os.getenv("WHITEBOARD_LOG_LEVEL", "INFO").upper()
+_level = getattr(logging, _level_name, None)
+if not isinstance(_level, int):
+    _level = logging.INFO
+logger = logging.getLogger("whiteboard")
+logger.setLevel(_level)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    )
+    logger.addHandler(_handler)
+logger.propagate = False
 import blocks  # noqa: E402
 import discussions  # noqa: E402
 import embeds  # noqa: E402
@@ -70,6 +87,7 @@ PORTAL_URL_FILE = DATA_DIR / "portal_url.json"
 BOARD_TOPOLOGY_FILE = DATA_DIR / "board_topology.json"
 COMMENTS_QUEUE_FILE = DATA_DIR / "comments_queue.json"
 CANVAS_OUTPUT_FILE = DATA_DIR / "canvas_output.html"
+MAX_CANVAS_BACKUPS = 10
 JOB_STATE_FILE = DATA_DIR / "job_state.json"
 
 GATEWAY_URL = os.getenv("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789").rstrip("/")
@@ -79,7 +97,15 @@ BOARD_TOKEN = os.getenv("WHITEBOARD_TOKEN", "")
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("WHITEBOARD_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
 MAX_SNAPSHOTS = 20
+MAX_TRASH_FILES = 40
 MAX_ELEMENTS = 5000
+MAX_REQUEST_BYTES = 48 * 1024 * 1024
+MAX_TEXT_FIELD = 20000
+AUTH_FAIL_WINDOW_SEC = 60
+AUTH_FAIL_LIMIT = 30
+AUTH_FAIL_MAX_KEYS = 1024
+_AUTH_FAILURES: Dict[str, List[float]] = {}
+_last_task_done_warning: Optional[Tuple[Any, str]] = None
 SECTION_MIN_W = 520
 SECTION_MIN_H = 360
 # Fallback title of a section frame without a title text element.
@@ -387,15 +413,41 @@ def take_snapshot() -> Optional[Path]:
                 return None
             _snapshot_seq += 1
             ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            dest = SNAPSHOTS_DIR / ("board_%s_%s.json" % (ts, _snapshot_seq))
+            dest = SNAPSHOTS_DIR / ("board_%s_%04d.json" % (ts, _snapshot_seq))
             boardio.write_bytes_atomic(dest, raw_bytes, mode=0o600)
+            logger.info("snapshot created name=%s", dest.name)
     except OSError:
         # A failed snapshot must not be swallowed and still return dest: that
         # would point the audit record at a file that does not exist, making
         # the audit worthless. Return None so the caller can mark the failure.
+        logger.warning("snapshot failed", exc_info=True)
         return None
     prune_snapshots()
     return dest
+
+
+def take_snapshot_if_changed() -> Optional[Path]:
+    """Take a snapshot only when the current board differs from the newest one."""
+    try:
+        current = BOARD_STATE_FILE.read_bytes()
+    except OSError:
+        return take_snapshot()
+    newest = None
+    try:
+        files = sorted(SNAPSHOTS_DIR.glob("board_*.json"), key=lambda p: p.name, reverse=True)
+    except OSError:
+        files = []
+    for path in files:
+        if SNAPSHOT_NAME_RE.match(path.name):
+            newest = path
+            break
+    if newest is not None:
+        try:
+            if newest.read_bytes() == current:
+                return newest
+        except OSError:
+            pass
+    return take_snapshot()
 
 
 def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
@@ -404,7 +456,7 @@ def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
     try:
         files = sorted(
             SNAPSHOTS_DIR.glob("board_*.json"),
-            key=lambda p: p.stat().st_mtime,
+            key=lambda p: p.name,
             reverse=True,
         )
     except OSError:
@@ -414,7 +466,54 @@ def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
             TRASH_DIR.mkdir(parents=True, exist_ok=True)
             old.replace(TRASH_DIR / old.name)
         except OSError:
-            pass
+            logger.warning("failed to move snapshot %s to trash", old.name, exc_info=True)
+    _prune_trash()
+
+
+def _backup_canvas_output() -> Optional[Path]:
+    """Keep the previous finished canvas before a rebuild overwrites it."""
+    path = CANVAS_OUTPUT_FILE
+    try:
+        if not path.is_file():
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        logger.warning("canvas backup skipped; the current file could not be read", exc_info=True)
+        return None
+    if not raw.strip():
+        return None
+    backup_dir = path.parent / "canvas_backups"
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        dest = backup_dir / ("canvas_output_%s.html" % stamp)
+        dest.write_bytes(raw)
+        os.chmod(dest, 0o600)
+    except OSError:
+        logger.warning("canvas backup failed", exc_info=True)
+        return None
+    try:
+        backups = sorted(backup_dir.glob("canvas_output_*.html"), key=lambda p: p.name, reverse=True)
+        for old in backups[MAX_CANVAS_BACKUPS:]:
+            old.unlink()
+    except OSError:
+        logger.warning("canvas backup prune failed", exc_info=True)
+    logger.info("canvas backup created name=%s", dest.name)
+    return dest
+
+
+def _prune_trash(keep: Optional[int] = None) -> None:
+    if keep is None:
+        keep = MAX_TRASH_FILES
+    try:
+        files = sorted(TRASH_DIR.glob("board_*.json"), key=lambda p: p.name, reverse=True)
+    except OSError:
+        return
+    for old in files[keep:]:
+        try:
+            old.unlink()
+        except OSError:
+            logger.warning("failed to prune trash file %s", old.name, exc_info=True)
 
 
 # --------------------------------------------------------------------------
@@ -590,7 +689,7 @@ async def pump_queue() -> Dict[str, Any]:
 async def watch_tasks() -> None:
     """Watch the task completion marker in the background and release the next
     task once it is done."""
-    global INFLIGHT, _next_retry_at
+    global INFLIGHT, _next_retry_at, _last_task_done_warning
     while True:
         await asyncio.sleep(TASK_WATCH_INTERVAL_SEC)
         try:
@@ -600,6 +699,15 @@ async def watch_tasks() -> None:
                 continue
 
             done = await run_in_threadpool(read_json, TASK_DONE_FILE, {})
+            if not isinstance(done, dict):
+                warn_key = (INFLIGHT.get("task_id"), type(done).__name__)
+                if warn_key != _last_task_done_warning:
+                    logger.warning(
+                        "task_done.json is not an object (%s); ignoring the completion marker",
+                        type(done).__name__,
+                    )
+                    _last_task_done_warning = warn_key
+                done = {}
             if done.get("task_id") == INFLIGHT["task_id"]:
                 update_job(
                     INFLIGHT["job"],
@@ -608,12 +716,22 @@ async def watch_tasks() -> None:
                     error_en=done.get("error_en") or done.get("error"),
                     summary=done.get("summary"),
                 )
+                logger.info(
+                    "task completed task_id=%s status=%s",
+                    INFLIGHT["task_id"],
+                    done.get("status", "done"),
+                )
                 INFLIGHT = None
                 save_jobs()
                 await pump_queue()
                 continue
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.warning("watch_tasks completion check failed", exc_info=True)
 
-            if time.time() > INFLIGHT["deadline"]:
+        try:
+            if INFLIGHT is not None and time.time() > INFLIGHT["deadline"]:
                 update_job(
                     INFLIGHT["job"],
                     status="failed",
@@ -623,13 +741,14 @@ async def watch_tasks() -> None:
                         % TASK_TIMEOUT_SEC
                     ),
                 )
+                logger.warning("task timed out task_id=%s", INFLIGHT.get("task_id"))
                 INFLIGHT = None
                 save_jobs()
                 await pump_queue()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
-            pass
+            logger.warning("watch_tasks timeout check failed", exc_info=True)
 
 
 # --------------------------------------------------------------------------
@@ -659,6 +778,58 @@ def extract_token(request: Request) -> Optional[str]:
 # removes that risk (whoever can send requests from the host already has full
 # control over it).
 TRUSTED_PROXY_PEERS = frozenset({"127.0.0.1", "::1"})
+_TAILSCALE_V4 = ipaddress.ip_network("100.64.0.0/10")
+_TAILSCALE_V6 = ipaddress.ip_network("fd00::/8")
+
+
+def _extract_host(raw: str) -> str:
+    """Return the host part of a Host or X-Forwarded-Host value.
+
+    Handles IPv4 ``host:port``, IPv6 ``[addr]:port``, bare IPv6, and a
+    comma-separated forwarding list (the first value wins).
+    """
+    text = (raw or "").split(",")[0].strip()
+    if not text:
+        return ""
+    if text.startswith("["):
+        end = text.find("]")
+        if end == -1:
+            return ""
+        return text[1:end].strip().lower()
+    if text.count(":") == 1:
+        return text.split(":", 1)[0].strip().lower()
+    return text.lower()
+
+
+def _host_allowed(host: str) -> bool:
+    """Whether a Host / X-Forwarded-Host value is acceptable for this service."""
+    name = _extract_host(host)
+    if not name:
+        return False
+    allowed = {"127.0.0.1", "localhost", "::1"}
+    for raw in (
+        os.getenv("WHITEBOARD_BIND_HOSTS", "127.0.0.1"),
+        os.getenv("WHITEBOARD_ALLOWED_HOSTS", ""),
+    ):
+        for item in raw.split(","):
+            extracted = _extract_host(item) or item.strip().lower()
+            if extracted:
+                allowed.add(extracted)
+    if name in allowed:
+        return True
+    if name.endswith(".ts.net"):
+        return True
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    if ip.is_loopback:
+        return True
+    if ip.version == 4 and ip in _TAILSCALE_V4:
+        return True
+    if ip.version == 6 and ip in _TAILSCALE_V6:
+        return True
+    return False
 
 
 def _peer_is_trusted_proxy(request: Request) -> bool:
@@ -715,9 +886,71 @@ def request_via_trusted_proxy(request: Request) -> bool:
             return False
     if not _peer_is_trusted_proxy(request):
         return False
-    return bool(request.headers.get("x-forwarded-host")) and bool(
-        request.headers.get("x-forwarded-proto")
-    )
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").strip()
+    if not forwarded_host or not forwarded_proto:
+        return False
+    # The advertised host must be one this deployment is willing to serve.
+    # Legacy mode still trusts forwarding headers from a loopback peer, so a
+    # local process can present an allowed host and skip the whiteboard token.
+    # Closing that path requires WHITEBOARD_PROXY_SECRET (strict mode).
+    return _host_allowed(_extract_host(forwarded_host))
+
+
+def _client_ip(request: Request) -> str:
+    if _peer_is_trusted_proxy(request):
+        forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    client = request.client
+    if client is None:
+        return "unknown"
+    return (client.host or "unknown").strip() or "unknown"
+
+
+def _prune_auth_failures(now: Optional[float] = None) -> None:
+    now = time.time() if now is None else now
+    empty = []
+    for key, stamps in list(_AUTH_FAILURES.items()):
+        kept = [ts for ts in stamps if now - ts < AUTH_FAIL_WINDOW_SEC]
+        if kept:
+            _AUTH_FAILURES[key] = kept
+        else:
+            empty.append(key)
+    for key in empty:
+        _AUTH_FAILURES.pop(key, None)
+    if len(_AUTH_FAILURES) > AUTH_FAIL_MAX_KEYS:
+        oldest = sorted(
+            _AUTH_FAILURES,
+            key=lambda key: min(_AUTH_FAILURES[key]) if _AUTH_FAILURES[key] else 0,
+        )
+        for key in oldest[: len(_AUTH_FAILURES) - AUTH_FAIL_MAX_KEYS]:
+            _AUTH_FAILURES.pop(key, None)
+
+
+def _auth_rate_limited(request: Request) -> bool:
+    now = time.time()
+    key = _client_ip(request)
+    stamps = [ts for ts in _AUTH_FAILURES.get(key, []) if now - ts < AUTH_FAIL_WINDOW_SEC]
+    if stamps:
+        _AUTH_FAILURES[key] = stamps
+    else:
+        _AUTH_FAILURES.pop(key, None)
+    return len(stamps) >= AUTH_FAIL_LIMIT
+
+
+def _record_auth_failure(request: Request) -> None:
+    _prune_auth_failures()
+    key = _client_ip(request)
+    _AUTH_FAILURES.setdefault(key, []).append(time.time())
+    logger.warning("authentication failed ip=%s path=%s", key, request.url.path)
+
+
+def _request_is_authenticated(request: Request) -> bool:
+    token = extract_token(request)
+    if token and safe_eq(token, BOARD_TOKEN):
+        return True
+    return request_via_trusted_proxy(request)
 
 
 def require_auth(request: Request) -> None:
@@ -727,13 +960,17 @@ def require_auth(request: Request) -> None:
             "WHITEBOARD_TOKEN 未設定，服務尚未完成初始化",
             "WHITEBOARD_TOKEN is not set, the service is not initialized yet",
         )
-    token = extract_token(request)
-    if token and safe_eq(token, BOARD_TOKEN):
+    # A valid credential is accepted even when this address recently failed,
+    # so one bad client behind a shared proxy cannot lock out a signed-in user.
+    if _request_is_authenticated(request):
         return
-    # Forwarded by the local trusted proxy (OpenClaw Portal): the Gateway side
-    # already verified the bearer token.
-    if request_via_trusted_proxy(request):
-        return
+    if _auth_rate_limited(request):
+        raise _bilingual_detail(
+            429,
+            "驗證失敗次數過多，請稍後再試",
+            "Too many failed authentication attempts, please try again later",
+        )
+    _record_auth_failure(request)
     raise _bilingual_detail(401, "需要白板存取權杖", "The whiteboard access token is required")
 
 
@@ -762,6 +999,7 @@ async def trigger_agent(message: str) -> Dict[str, Any]:
     try:
         resp = await HTTP_CLIENT.post(url, headers=headers, json=payload, timeout=30.0)
     except Exception as exc:  # noqa: BLE001
+        logger.warning("agent hook request failed: %s", type(exc).__name__)
         return {
             "ok": False,
             "error": f"{type(exc).__name__}: {exc}",
@@ -770,6 +1008,7 @@ async def trigger_agent(message: str) -> Dict[str, Any]:
     try:
         detail = resp.json()
     except Exception:  # noqa: BLE001
+        logger.warning("agent hook response was not JSON")
         detail = {"raw": resp.text[:400]}
     result = {
         "ok": resp.status_code < 400,
@@ -910,7 +1149,7 @@ def init_default_files() -> None:
     try:
         boardio.migrate_hash_version(BOARD_STATE_FILE)
     except Exception:  # noqa: BLE001
-        pass
+        logger.warning("hash version migration failed", exc_info=True)
 
     if not BOARD_TOPOLOGY_FILE.exists():
         rebuild_topology(read_json(BOARD_STATE_FILE, {}), [])
@@ -997,6 +1236,49 @@ if ALLOWED_ORIGINS:
     )
 
 
+@app.middleware("http")
+async def _guard_host_and_size(request: Request, call_next):
+    host_only = _extract_host(request.headers.get("host") or "")
+    if not _host_allowed(host_only):
+        logger.warning("rejected untrusted host header")
+        return JSONResponse(
+            {
+                "detail": "Host 標頭不在允許清單內",
+                "detail_en": "The Host header is not in the allow list",
+            },
+            status_code=400,
+        )
+    length = request.headers.get("content-length")
+    if length:
+        try:
+            if int(length) > MAX_REQUEST_BYTES:
+                return JSONResponse(
+                    {
+                        "detail": "請求內容超過大小上限",
+                        "detail_en": "The request body is over the size limit",
+                    },
+                    status_code=413,
+                )
+        except ValueError:
+            return JSONResponse(
+                {
+                    "detail": "Content-Length 不合法",
+                    "detail_en": "The Content-Length header is not valid",
+                },
+                status_code=400,
+            )
+    body = await request.body()
+    if len(body) > MAX_REQUEST_BYTES:
+        return JSONResponse(
+            {
+                "detail": "請求內容超過大小上限",
+                "detail_en": "The request body is over the size limit",
+            },
+            status_code=413,
+        )
+    return await call_next(request)
+
+
 @app.exception_handler(BilingualDetail)
 async def _bilingual_detail_handler(_request: Request, exc: BilingualDetail) -> JSONResponse:
     """Return the bilingual error body for a raised :class:`BilingualDetail`."""
@@ -1048,13 +1330,13 @@ class SyncPayload(BaseModel):
 
 
 class AskPayload(BaseModel):
-    prompt: str
+    prompt: str = Field(..., max_length=MAX_TEXT_FIELD)
     selectedIds: List[str] = Field(default_factory=list)
 
 
 class CommentItem(BaseModel):
     targetIds: List[str] = Field(default_factory=list)
-    prompt: str
+    prompt: str = Field(..., max_length=MAX_TEXT_FIELD)
 
 
 class CommentBatchPayload(BaseModel):
@@ -1066,15 +1348,22 @@ class CommentBatchPayload(BaseModel):
 # Routes
 # --------------------------------------------------------------------------
 @app.get("/api/health")
-async def health_check() -> Dict[str, Any]:
+async def health_check(request: Request) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {"status": "ok"}
+    token = extract_token(request)
+    authorized = bool(BOARD_TOKEN) and bool(token) and safe_eq(token, BOARD_TOKEN)
+    if not authorized and request_via_trusted_proxy(request):
+        authorized = True
+    if not authorized:
+        return payload
     state = await run_in_threadpool(read_json, BOARD_STATE_FILE, {})
-    return {
-        "status": "ok",
+    payload.update({
         "timestamp": now_iso(),
-        "revision": state.get("revision"),
+        "revision": state.get("revision") if isinstance(state, dict) else None,
         "hook_configured": bool(HOOK_TOKEN),
         "auth_configured": bool(BOARD_TOKEN),
-    }
+    })
+    return payload
 
 
 TOKEN_PAGE = """<!DOCTYPE html><html lang="zh-TW"><head><meta charset="utf-8">
@@ -1094,18 +1383,32 @@ button{width:100%;padding:.6rem;background:#1971c2;color:#fff;border:0;border-ra
 </form></body></html>"""
 
 
-def _set_token_cookie(resp: Response) -> None:
+def _set_token_cookie(resp: Response, request: Request) -> None:
     """Set the session cookie of the whiteboard.
 
     The cookie is http only, so that the JavaScript of the page cannot read
-    it, and "strict", so that it is not sent along with a cross site
-    request.
+    it. SameSite=Lax keeps the cookie on a top-level navigation from the
+    sandboxed canvas page, while cross-site POST requests still omit it.
     """
+    proto = (request.url.scheme or "").lower()
+    # Trust X-Forwarded-Proto only from the local reverse proxy. A direct
+    # client must not be able to mark the cookie Secure on plain HTTP, and a
+    # forged header must not be able to drop Secure on HTTPS.
+    if _peer_is_trusted_proxy(request):
+        forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if forwarded:
+            proto = forwarded
+    secure = proto == "https"
     resp.set_cookie(
         "wb_token",
         BOARD_TOKEN,
         httponly=True,
-        samesite="strict",
+        # Lax, not Strict: /canvas is sandboxed, so a click from that page to
+        # /board is a cross-site top-level navigation. Strict would drop the
+        # cookie and send the user back to the token form. Lax still withholds
+        # the cookie from cross-site POST requests.
+        samesite="lax",
+        secure=secure,
         max_age=60 * 60 * 24 * 30,
         path="/",
     )
@@ -1128,6 +1431,14 @@ async def serve_board(request: Request, token: Optional[str] = None) -> Response
         # the bearer token).
         authorized = True
     if not authorized:
+        if token:
+            if _auth_rate_limited(request):
+                return HTMLResponse(
+                    "驗證失敗次數過多，請稍後再試 / Too many failed authentication attempts, please try again later",
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                )
+            _record_auth_failure(request)
         return HTMLResponse(TOKEN_PAGE, status_code=401)
     board_file = FRONTEND_DIR / "board.html"
     if not board_file.exists():
@@ -1144,15 +1455,59 @@ async def serve_board(request: Request, token: Optional[str] = None) -> Response
         resp = RedirectResponse("/board", status_code=302)
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Cache-Control"] = "no-store"
-        _set_token_cookie(resp)
+        _set_token_cookie(resp, request)
         return resp
     resp = HTMLResponse(board_file.read_text(encoding="utf-8"))
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Cache-Control"] = "no-store"
     if cookie_ok:
         # The session is refreshed on every visit.
-        _set_token_cookie(resp)
+        _set_token_cookie(resp, request)
     return resp
+
+
+_VENDOR_TYPES = {
+    ".js": "application/javascript",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
+}
+_VENDOR_HASH_RE = __import__("re").compile(r"(?:^|[-_.])[0-9a-f]{8,}(?:\.|$)")
+
+
+def _vendor_name_has_content_hash(name: str) -> bool:
+    """Hashed chunk and locale files can be cached forever; unhashed entry files cannot."""
+    return bool(_VENDOR_HASH_RE.search(name or ""))
+
+
+@app.get("/vendor/{name:path}")
+async def serve_vendor(name: str) -> Response:
+    vendor_root = (FRONTEND_DIR / "vendor").resolve()
+    path = (vendor_root / name).resolve()
+    try:
+        path.relative_to(vendor_root)
+    except ValueError:
+        raise _bilingual_detail(
+            404,
+            "找不到前端資源",
+            "The frontend asset was not found",
+        )
+    media = _VENDOR_TYPES.get(path.suffix.lower())
+    if media is None or not path.is_file():
+        raise _bilingual_detail(
+            404,
+            "找不到前端資源",
+            "The frontend asset was not found",
+        )
+    cache = (
+        "public, max-age=31536000, immutable"
+        if _vendor_name_has_content_hash(path.name)
+        else "no-cache"
+    )
+    return FileResponse(
+        path,
+        media_type=media,
+        headers={"Cache-Control": cache},
+    )
 
 
 @app.get("/canvas", response_class=HTMLResponse)
@@ -1167,6 +1522,15 @@ async def serve_canvas(request: Request, token: Optional[str] = None) -> Respons
     if not token_ok:
         # Without a valid query token, fall back to the header / cookie
         # authentication (no degradation of the existing behaviour).
+        if token and not _request_is_authenticated(request):
+            if _auth_rate_limited(request):
+                raise _bilingual_detail(
+                    429,
+                    "驗證失敗次數過多，請稍後再試",
+                    "Too many failed authentication attempts, please try again later",
+                )
+            _record_auth_failure(request)
+            raise _bilingual_detail(401, "需要白板存取權杖", "The whiteboard access token is required")
         require_auth(request)
     if not CANVAS_OUTPUT_FILE.exists():
         raise _bilingual_detail(
@@ -1180,13 +1544,15 @@ async def serve_canvas(request: Request, token: Optional[str] = None) -> Respons
         resp = RedirectResponse("/canvas", status_code=302)
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Cache-Control"] = "no-store"
-        _set_token_cookie(resp)
+        _set_token_cookie(resp, request)
         return resp
     resp = HTMLResponse(CANVAS_OUTPUT_FILE.read_text(encoding="utf-8"))
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Cache-Control"] = "no-store"
+    # allow-top-navigation-by-user-activation lets the canvas nav open /board.
+    # The sandbox still omits allow-same-origin, so the document stays opaque.
     resp.headers["Content-Security-Policy"] = (
-        "sandbox allow-scripts; default-src 'none'; "
+        "sandbox allow-scripts allow-top-navigation-by-user-activation; default-src 'none'; "
         "style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
     )
     return resp
@@ -1422,6 +1788,12 @@ async def sync_board_state(request: Request, payload: SyncPayload) -> JSONRespon
             "board_updated",
             {"revision": state.get("revision"), "reason": "merged"},
         )
+    logger.info(
+        "board write path=sync revision=%s force=%s merged=%s",
+        state.get("revision", 0),
+        bool(payload.force),
+        merged,
+    )
     return JSONResponse(
         {
             "ok": True,
@@ -1448,8 +1820,9 @@ async def ask_openclaw(request: Request, payload: AskPayload) -> JSONResponse:
         )
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
-        await run_in_threadpool(take_snapshot)
+        await run_in_threadpool(take_snapshot_if_changed)
         await run_in_threadpool(rebuild_topology, state, payload.selectedIds)
+    logger.info("board write path=ask")
     job = enqueue_task("ask", prompt, payload.selectedIds)
     result = await pump_queue()
     return JSONResponse({"ok": True, "status": job["status"], "job": job, "hook": result})
@@ -1541,26 +1914,67 @@ async def submit_board_comments(request: Request, payload: CommentBatchPayload) 
 
 
 @app.post("/api/board/export")
-async def export_board_to_canvas(request: Request) -> JSONResponse:
+async def export_board_to_canvas(request: Request, lang: str = "zh-TW") -> JSONResponse:
     require_auth(request)
+    if lang not in ("zh-TW", "en"):
+        raise _bilingual_detail(
+            400,
+            "lang 只接受 zh-TW 或 en",
+            "lang must be zh-TW or en",
+        )
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
         await run_in_threadpool(rebuild_topology, state, [])
-    prompt = (
-        "請依 board_topology.json 的分區、便利貼內容與箭頭流程順序，產生一份完整、美觀、"
-        "具備互動篩選功能的單頁 HTML 成果報告，寫入 "
-        f"{CANVAS_OUTPUT_FILE}。寫完後請在回覆中附上預覽網址。"
-    )
-    prompt_en = (
-        "Please follow the sections, the sticky note contents and the arrow "
-        "flow order of board_topology.json to produce a complete and "
-        "beautiful single page HTML report with interactive filtering, and "
-        f"write it to {CANVAS_OUTPUT_FILE}. Attach the preview URL to your "
-        "reply when you are done."
-    )
-    job = enqueue_task("export", prompt, [], prompt_en)
-    result = await pump_queue()
-    return JSONResponse({"ok": True, "status": job["status"], "job": job, "hook": result})
+    await run_in_threadpool(_backup_canvas_output)
+    script = BASE_DIR / "scripts" / "wb_build_canvas.py"
+    try:
+        proc = await run_in_threadpool(
+            subprocess.run,
+            [
+                sys.executable,
+                str(script),
+                "--topology",
+                str(BOARD_TOPOLOGY_FILE),
+                "--state",
+                str(BOARD_STATE_FILE),
+                "--out",
+                str(CANVAS_OUTPUT_FILE),
+                "--lang",
+                lang,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("canvas build timed out")
+        raise _bilingual_detail(
+            504,
+            "成品畫布建置逾時",
+            "The finished canvas build timed out",
+        )
+    except OSError:
+        logger.warning("canvas build failed to start", exc_info=True)
+        raise _bilingual_detail(
+            500,
+            "成品畫布建置失敗",
+            "The finished canvas could not be built",
+        )
+    if proc.returncode != 0 or not CANVAS_OUTPUT_FILE.exists():
+        logger.warning("canvas build failed code=%s", proc.returncode)
+        raise _bilingual_detail(
+            500,
+            "成品畫布建置失敗",
+            "The finished canvas could not be built",
+        )
+    logger.info("board write path=export canvas=%s", CANVAS_OUTPUT_FILE.name)
+    EVENT_BUS.publish("canvas_updated", {"ts": _mtime(CANVAS_OUTPUT_FILE)})
+    return JSONResponse({
+        "ok": True,
+        "status": "done",
+        "canvas": "/canvas",
+        "built_by": "wb_build_canvas.py",
+    })
 
 
 
@@ -1675,10 +2089,10 @@ async def sse_events(request: Request) -> StreamingResponse:
                         last_beat = now
                         yield ": keepalive\n\n"
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.warning("sse poll failed", exc_info=True)
                 await asyncio.sleep(SSE_POLL_INTERVAL)
         except Exception:  # noqa: BLE001
-            pass
+            logger.warning("sse stream failed", exc_info=True)
         finally:
             EVENT_BUS.unsubscribe(event_queue)
             # Idempotent release: shares the same released flag with the
@@ -1737,7 +2151,7 @@ class EventBus:
                     queue.get_nowait()
                     queue.put_nowait(msg)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.warning("event bus drop failed", exc_info=True)
 
 
 EVENT_BUS = EventBus()
@@ -1808,7 +2222,7 @@ class TemplatePayload(BaseModel):
 
 
 class MarkdownPayload(BaseModel):
-    markdown: str
+    markdown: str = Field(..., max_length=MAX_TEXT_FIELD)
     x: float = 0.0
     y: float = 0.0
     width: float = 720.0
@@ -1998,8 +2412,12 @@ async def insert_template(request: Request, payload: TemplatePayload) -> JSONRes
 @app.post("/api/board/markdown")
 async def insert_markdown(request: Request, payload: MarkdownPayload) -> JSONResponse:
     require_auth(request)
-    elements = templates.markdown_to_elements(
-        payload.markdown, payload.x, payload.y, payload.width
+    elements = await run_in_threadpool(
+        templates.markdown_to_elements,
+        payload.markdown,
+        payload.x,
+        payload.y,
+        payload.width,
     )
     elements = normalize_elements(elements)
     return JSONResponse({"ok": True, "elements": elements, "count": len(elements)})
@@ -2032,7 +2450,7 @@ def _snapshot_entries() -> List[Dict[str, Any]]:
     try:
         files = sorted(
             SNAPSHOTS_DIR.glob("board_*.json"),
-            key=lambda p: p.stat().st_mtime,
+            key=lambda p: p.name,
             reverse=True,
         )
     except OSError:
@@ -2113,6 +2531,7 @@ async def restore_snapshot(request: Request, name: str) -> JSONResponse:
         audit={"at": now_iso(), "reason": f"restore snapshot {name}", "snapshot": name},
     )
     await run_in_threadpool(rebuild_topology, state, [])
+    logger.info("board write path=restore snapshot=%s revision=%s", name, state.get("revision"))
     EVENT_BUS.publish("board_updated", {"revision": state.get("revision"), "reason": "restore"})
     return JSONResponse({
         "ok": True,
@@ -2628,13 +3047,18 @@ async def export_pdf(request: Request, payload: PdfExportPayload) -> Response:
             str(exc),
             getattr(exc, "en", None) or str(exc),
         )
-    name = (payload.filename or "whiteboard.pdf").replace('"', "")
+    name = (payload.filename or "whiteboard.pdf").replace('"', "").replace("\r", "").replace("\n", "")
     if not name.lower().endswith(".pdf"):
         name += ".pdf"
+    ascii_name = "".join(ch if 32 <= ord(ch) < 127 and ch not in "\\/" else "_" for ch in name) or "whiteboard.pdf"
+    disposition = (
+        'attachment; filename="%s"; filename*=UTF-8\'\'%s'
+        % (ascii_name, quote(name))
+    )
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        headers={"Content-Disposition": disposition},
     )
 
 
@@ -2705,7 +3129,7 @@ async def sketch_to_shapes(request: Request) -> JSONResponse:
         state = await run_in_threadpool(board_store.read)
     draws = [
         el for el in state.get("elements", [])
-        if el.get("type") == "draw" and not el.get("isDeleted")
+        if el.get("type") in ("draw", "freedraw") and not el.get("isDeleted")
     ]
     proposals: List[Dict[str, Any]] = []
     add_elements: List[Dict[str, Any]] = []

@@ -5,7 +5,7 @@ it did not accept the ?token= query parameter, so the entry point listed in the 
 http://<tailscale>:18790/canvas answered 401 directly while /board?token= worked - the entry points behaved inconsistently.
 
 This test locks down:
-- ?token=<correct> -> 200 and it sets an HttpOnly + SameSite=strict cookie
+- ?token=<correct> -> 200 and it sets an HttpOnly + SameSite=Lax cookie
 - ?token=<wrong> -> 401
 - no credential at all -> 401
 - Authorization / x-openclaw-token header -> still 200 (the existing behaviour must not regress)
@@ -59,7 +59,7 @@ def test_canvas_accepts_query_token(monkeypatch, tmp_path):
         assert "wb_token" in res.cookies, "entering with a token must set the cookie"
         cookie = res.headers.get("set-cookie", "")
         assert "HttpOnly" in cookie
-        assert "SameSite=strict" in cookie.replace("samesite", "SameSite")
+        assert "SameSite=lax" in cookie.replace("samesite", "SameSite")
         page = client.get("/canvas", headers=AUTH)
         assert page.status_code == 200
         assert "成品" in page.text

@@ -59,6 +59,8 @@ cd openclaw-whiteboard
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# 開發與測試再安裝：
+# ./venv/bin/pip install -r requirements-dev.txt
 ```
 
 ### 3. 產生環境變數檔
@@ -77,6 +79,7 @@ python3 -m venv venv
 | `OPENCLAW_HOOK_PATH` | hook 路徑，預設 `/hooks/whiteboard` |
 | `WHITEBOARD_PORT` | 白板服務埠號，預設 `18790` |
 | `WHITEBOARD_BIND_HOSTS` | 允許綁定的位址（僅 loopback / Tailscale / RFC1918） |
+| `WHITEBOARD_ALLOWED_HOSTS` | 額外允許的 Host 名稱，逗號分隔。未列入且也不是 loopback、Tailscale IP 或 `*.ts.net` 的 Host 會回 400，用來防止 DNS rebinding |
 
 ### 4. 啟動服務
 
@@ -87,6 +90,15 @@ set -a; . ~/.config/openclaw/whiteboard.env; set +a
 
 > **安全邊界**：`run.py` 啟動時會拒絕綁定公開位址（`0.0.0.0` / `::`），
 > 僅允許 loopback、Tailscale（`100.x` / `fd..`）與 RFC1918 區網位址。
+> 若綁定 RFC1918 區網位址，白板會以明文 HTTP 出現在區網，權杖與 cookie 可能被竊聽；正式使用請在前面加上 TLS。
+
+服務會檢查瀏覽器送來的 `Host`。預設只接受 loopback、已寫入 `WHITEBOARD_BIND_HOSTS` 的位址、Tailscale IP 與 `*.ts.net`。若要用區網 IP、`.local` 名稱、Tailscale 短名稱、自訂網域，或經 OpenClaw Portal 反向代理進來的主機名，請把它們加進 `WHITEBOARD_ALLOWED_HOSTS`，例如：
+
+```bash
+WHITEBOARD_ALLOWED_HOSTS=192.168.1.10,raspberrypi,raspberrypi.local,board.example.com,portal.tailnet.ts.net
+```
+
+可附連接埠（`raspberrypi.local:18790`）或 IPv6（`[fd00::1]:18790`），檢查時只比對主機部分。登入 cookie `wb_token` 使用 `SameSite=Lax`：成品頁 `/canvas` 以 CSP sandbox 隔離，從該頁點回 `/board` 仍需帶上登入狀態；跨站 POST 仍不會附上這個 cookie。
 
 ### 5. 在 OpenClaw 註冊 hook mapping
 
@@ -205,7 +217,7 @@ venv/bin/python scripts/apply_board.py --spec data/pending_spec.json
 2. AI 每次任務先讀 `board_topology.json` + `board_state.json`。
 3. **嚴禁清空整張白板**（除非使用者明確說「清空重畫」）。
 4. **禁止手寫裸 Excalidraw JSON**，一律走 `elements.py`。
-5. 所有寫入前先檢查 `revision_base`；不符即中止並回報目前版本號。
+5. 所有寫入都必須帶上 `revision_base`；缺少或不符即中止並回報目前版本號。
 
 ## 測試
 
@@ -217,10 +229,6 @@ venv/bin/python -m pytest tests/ -q
 
 本專案以 **MIT** 授權釋出，與 [Excalidraw](https://github.com/excalidraw/excalidraw) 相同授權。
 
-前端載入 Excalidraw（MIT）：
-
-```html
-<script src="https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
-```
+前端改由 `/vendor/` 提供已鎖定版本的 React 18.3.1 與 Excalidraw 0.17.6（MIT），可離線使用，不再依賴公開 CDN。
 
 見 [LICENSE](LICENSE)。

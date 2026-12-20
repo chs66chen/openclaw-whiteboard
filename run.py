@@ -5,10 +5,11 @@ created by hand and handed over to uvicorn.Server.run(sockets=...).
 The Tailscale IP may not be ready yet at the beginning of the boot, so a
 retry is kept for the addresses that are not the loopback.
 
-The security boundary: the public addresses (0.0.0.0 / ::) and the addresses
-that are not Tailscale are rejected right at the startup, so that a
-misconfigured environment variable cannot expose the whiteboard to the local
-network.
+The security boundary: the public addresses (0.0.0.0 / ::) are rejected at
+startup. Loopback, Tailscale and RFC1918 addresses may be bound when the
+deployer lists them in WHITEBOARD_BIND_HOSTS. Binding an RFC1918 address
+exposes the whiteboard to the local network over plain HTTP, so the token
+and the session cookie travel unencrypted unless TLS is terminated in front.
 """
 from __future__ import annotations
 

@@ -64,6 +64,15 @@ def _by_id(els: list[dict]) -> dict[str, dict]:
     return {str(e.get("id")): e for e in els}
 
 
+def _apply(spec):
+    payload = dict(spec)
+    payload.setdefault(
+        "revision_base",
+        int(boardio.read_state(server.BOARD_STATE_FILE)["revision"]),
+    )
+    return apply_board.apply_spec(payload)
+
+
 # ---------------------------------------------------------------------------
 # H1 (#33): 唯一暫存檔與並行原子寫入
 # ---------------------------------------------------------------------------
@@ -297,7 +306,10 @@ def test_apply_board_reports_bilingual_error_on_corrupt_state(monkeypatch, tmp_p
     assert "corrupted" in q_exc.value.en
 
     with pytest.raises(apply_board.BilingualError) as a_exc:
-        apply_board.apply_spec({"operations": [{"op": "sticky", "id": "s1", "text": "x"}]})
+        apply_board.apply_spec({
+            "revision_base": 1,
+            "operations": [{"op": "sticky", "id": "s1", "text": "x"}],
+        })
     assert "損毀" in a_exc.value.zh
     assert "corrupted" in a_exc.value.en
 
@@ -315,7 +327,7 @@ def test_delete_does_not_match_unrelated_id_prefixes(monkeypatch, tmp_path: Path
     )
     boardio.write_state(seed, path=server.BOARD_STATE_FILE)
 
-    apply_board.apply_spec(
+    _apply(
         {"operations": [{"op": "delete", "id": "st"}, {"op": "delete", "id": "sec"}]}
     )
     els = _by_id(boardio.read_state(server.BOARD_STATE_FILE)["elements"])
@@ -348,13 +360,13 @@ def test_delete_cascades_section_todo_code_and_highlight(monkeypatch, tmp_path: 
         path=server.BOARD_STATE_FILE,
     )
     # 替 s1_text 加上螢光筆標記
-    apply_board.apply_spec({"operations": [{"op": "highlight", "id": "s1_text"}]})
+    _apply({"operations": [{"op": "highlight", "id": "s1_text"}]})
     before = boardio.read_state(server.BOARD_STATE_FILE)["elements"]
     hl_id = next(
         e["id"] for e in before if (e.get("customData") or {}).get("kind") == "highlight"
     )
 
-    apply_board.apply_spec(
+    _apply(
         {
             "operations": [
                 {"op": "delete", "id": "sec1"},
@@ -384,7 +396,7 @@ def test_delete_cascades_legacy_todo_without_parent_field(monkeypatch, tmp_path:
     unrelated = _el("tdold_sibling")
     boardio.write_state(todo_els + [unrelated], path=server.BOARD_STATE_FILE)
 
-    apply_board.apply_spec({"operations": [{"op": "delete", "id": "tdold"}]})
+    _apply({"operations": [{"op": "delete", "id": "tdold"}]})
     els = _by_id(boardio.read_state(server.BOARD_STATE_FILE)["elements"])
     for el in todo_els:
         assert els[el["id"]]["isDeleted"] is True
@@ -409,7 +421,7 @@ def test_delete_cascades_legacy_section_title_without_parent(
     ]
     boardio.write_state(sec1_els + unrelated, path=server.BOARD_STATE_FILE)
 
-    apply_board.apply_spec({"operations": [{"op": "delete", "id": "sec1"}]})
+    _apply({"operations": [{"op": "delete", "id": "sec1"}]})
     els = _by_id(boardio.read_state(server.BOARD_STATE_FILE)["elements"])
     assert els["sec1"]["isDeleted"] is True
     assert els["sec1_title"]["isDeleted"] is True
@@ -438,7 +450,7 @@ def test_delete_cascades_indirectly_deleted_legacy_todo_and_code(
     keep_el = _el("unrelated_box")
     boardio.write_state([outer] + todo_els + code_els + [keep_el], path=server.BOARD_STATE_FILE)
 
-    apply_board.apply_spec({"operations": [{"op": "delete", "id": "outer_box"}]})
+    _apply({"operations": [{"op": "delete", "id": "outer_box"}]})
     els = _by_id(boardio.read_state(server.BOARD_STATE_FILE)["elements"])
     assert els["outer_box"]["isDeleted"] is True
     for el in todo_els + code_els:

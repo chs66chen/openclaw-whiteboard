@@ -17,6 +17,7 @@ well.
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import re
 import socket
@@ -158,6 +159,11 @@ def validate_public_url(url: str) -> str:
     return resolve_public_url(url).url
 
 
+async def resolve_public_url_async(url: str) -> ResolvedUrl:
+    """Resolve a public URL without blocking the event loop on DNS."""
+    return await asyncio.to_thread(resolve_public_url, url)
+
+
 def _pinned_url(target: ResolvedUrl) -> str:
     """The URL that points at the verified address instead of the name."""
     parsed = urlsplit(target.url)
@@ -256,7 +262,11 @@ async def _fetch_follow(
     against the SSRF rules again."""
     current = url
     for _hop in range(MAX_REDIRECTS + 1):
-        target = current if isinstance(current, ResolvedUrl) else resolve_public_url(current)
+        target = (
+            current
+            if isinstance(current, ResolvedUrl)
+            else await resolve_public_url_async(current)
+        )
         # The connection goes to the verified address, so a name that is
         # re-resolved to an internal address in between (DNS rebinding)
         # cannot be reached.  The Host header and the SNI keep the original
@@ -306,7 +316,7 @@ async def fetch_link_card(url: str) -> Dict[str, Any]:
     Returns: {url, final_url, title, description, site_name, image_data_url,
     image_mime}
     """
-    safe = resolve_public_url(url)
+    safe = await resolve_public_url_async(url)
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=2)
     timeout = httpx.Timeout(FETCH_TIMEOUT_SEC, connect=5.0)
     async with httpx.AsyncClient(limits=limits, timeout=timeout, follow_redirects=False) as client:

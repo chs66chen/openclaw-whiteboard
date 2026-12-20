@@ -47,14 +47,18 @@ def stable_seed(el_id: str, salt: str = "") -> int:
     content fingerprint would change every time and the revision would be
     mistaken for an "external rewrite" and produce false conflicts.
     """
-    digest = hashlib.sha1((str(el_id) + "|" + salt).encode("utf-8")).hexdigest()
+    digest = hashlib.sha1(
+        (str(el_id) + "|" + salt).encode("utf-8"), usedforsecurity=False
+    ).hexdigest()
     return SEED_MIN + (int(digest[:8], 16) % (SEED_MAX - SEED_MIN + 1))
 
 
 def make_id(prefix: str, *parts: Any) -> str:
     """Generate a stable and unique element id from the content hash."""
     raw = "|".join([prefix, *[str(p) for p in parts]])
-    return prefix + "_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+    return prefix + "_" + hashlib.sha1(
+        raw.encode("utf-8"), usedforsecurity=False
+    ).hexdigest()[:12]
 
 
 def el_id_default(el_type: str, el: Optional[Dict[str, Any]] = None) -> str:
@@ -87,7 +91,7 @@ def _content_fingerprint(el: Dict[str, Any]) -> str:
         if key not in ("id", "seed", "versionNonce", "version", "updated", "index")
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
 
 
 def _base(

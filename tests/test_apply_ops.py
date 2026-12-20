@@ -52,6 +52,15 @@ def _seed(els):
     boardio.write_state(els, path=server.BOARD_STATE_FILE)
 
 
+_APPLY_SPEC = apply_board.apply_spec
+
+
+def _apply(spec, dry_run=False):
+    payload = dict(spec)
+    payload.setdefault("revision_base", int(_state()["revision"]))
+    return _APPLY_SPEC(payload, dry_run=dry_run)
+
+
 def _by_id(elements):
     return {e["id"]: e for e in elements}
 
@@ -97,7 +106,7 @@ def test_query_does_not_write(monkeypatch, tmp_path):
 def test_update_changes_bound_text_of_container(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
-    result = apply_board.apply_spec({
+    result = _apply({
         "operations": [{"op": "update", "id": "st1", "text": "改後的內容"}]
     })
     els = _by_id(_state()["elements"])
@@ -115,7 +124,7 @@ def test_update_expands_container_when_text_needs_more_height(monkeypatch, tmp_p
     # long text, and the wide character branch of the text measurer is
     # only reachable with full width text.
     long_text = "這是一段非常長的文字，用來確認容器會被自動撐開而不是讓文字溢出框外。" * 3
-    apply_board.apply_spec({
+    _apply({
         "operations": [{
             "op": "update", "id": "st1",
             "text": long_text,
@@ -129,7 +138,7 @@ def test_update_expands_container_when_text_needs_more_height(monkeypatch, tmp_p
 def test_update_moves_element_position(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
-    apply_board.apply_spec({
+    _apply({
         "operations": [{"op": "update", "id": "st1", "x": 500, "y": 600}]
     })
     els = _by_id(_state()["elements"])
@@ -151,7 +160,7 @@ def test_update_group_moves_members_together(monkeypatch, tmp_path):
         {"id": "r2", "type": "rectangle", "x": 400, "y": 400,
          "width": 50, "height": 50, "groupIds": ["g1"]},
     ])
-    apply_board.apply_spec({
+    _apply({
         "operations": [{"op": "update", "id": "r1", "x": 300, "y": 400, "group": True}]
     })
     els = _by_id(_state()["elements"])
@@ -169,7 +178,7 @@ def test_update_without_group_leaves_other_elements_untouched(monkeypatch, tmp_p
         {"id": "r2", "type": "rectangle", "x": 400, "y": 400,
          "width": 50, "height": 50, "groupIds": ["g1"]},
     ])
-    apply_board.apply_spec({
+    _apply({
         "operations": [{"op": "update", "id": "r1", "x": 300, "y": 400}]
     })
     els = _by_id(_state()["elements"])
@@ -182,7 +191,7 @@ def test_update_unknown_id_aborts(monkeypatch, tmp_path):
     _seed(_sticky())
     before = _state()
     try:
-        apply_board.apply_spec({
+        _apply({
             "operations": [{"op": "update", "id": "nope", "text": "x"}]
         })
     except SystemExit as exc:
@@ -198,7 +207,7 @@ def test_update_does_not_silently_create_new_element(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
     try:
-        apply_board.apply_spec({
+        _apply({
             "operations": [{"op": "update", "id": "brand_new", "x": 10}]
         })
     except SystemExit:
@@ -213,7 +222,7 @@ def test_update_does_not_silently_create_new_element(monkeypatch, tmp_path):
 def test_highlight_created_with_expected_style(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
-    apply_board.apply_spec({
+    _apply({
         "operations": [{"op": "highlight", "id": "st1_text"}]
     })
     els = _by_id(_state()["elements"])
@@ -228,7 +237,7 @@ def test_highlight_created_with_expected_style(monkeypatch, tmp_path):
 def test_highlight_is_layered_before_target_text(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
-    apply_board.apply_spec({
+    _apply({
         "operations": [{"op": "highlight", "id": "st1_text"}]
     })
     order = [e["id"] for e in _state()["elements"]]
@@ -243,7 +252,7 @@ def test_highlight_target_must_be_text(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
     try:
-        apply_board.apply_spec({
+        _apply({
             "operations": [{"op": "highlight", "id": "st1"}]
         })
     except SystemExit as exc:
@@ -257,7 +266,7 @@ def test_comment_creates_thread_without_touching_canvas(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
     before = _state()
-    result = apply_board.apply_spec({
+    result = _apply({
         "operations": [{
             "op": "comment", "id": "cmt1", "title": "這張有問題",
             "body": "please add the schedule", "element_id": "st1",
@@ -277,7 +286,7 @@ def test_comment_creates_thread_without_touching_canvas(monkeypatch, tmp_path):
 def test_existing_ops_still_work(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed([])
-    apply_board.apply_spec({
+    _apply({
         "operations": [
             {"op": "section", "id": "sec1", "title": "section", "x": 0, "y": 0,
              "width": 600, "height": 400},
@@ -304,7 +313,7 @@ def test_delete_still_works(monkeypatch, tmp_path):
     """
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
-    apply_board.apply_spec({"operations": [{"op": "delete", "id": "st1"}]})
+    _apply({"operations": [{"op": "delete", "id": "st1"}]})
     elements = {e["id"]: e for e in _state()["elements"]}
     # The deleted element stays in the scene as a tombstone
     assert "st1" in elements
@@ -321,7 +330,7 @@ def test_dry_run_does_not_write(monkeypatch, tmp_path):
     _patch(monkeypatch, tmp_path)
     _seed(_sticky())
     before = _state()
-    result = apply_board.apply_spec(
+    result = _apply(
         {"operations": [{"op": "sticky", "id": "st9", "text": "preview"}]},
         dry_run=True,
     )

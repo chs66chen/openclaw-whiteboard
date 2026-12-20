@@ -60,6 +60,8 @@ cd openclaw-whiteboard
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# For development and tests:
+# venv/bin/pip install -r requirements-dev.txt
 ```
 
 ### 3. Generate the environment file
@@ -78,6 +80,7 @@ This creates `~/.config/openclaw/whiteboard.env` (mode `0600`) containing:
 | `OPENCLAW_HOOK_PATH` | Hook path, default `/hooks/whiteboard` |
 | `WHITEBOARD_PORT` | Whiteboard service port, default `18790` |
 | `WHITEBOARD_BIND_HOSTS` | Allowed bind addresses (loopback / Tailscale / RFC1918 only) |
+| `WHITEBOARD_ALLOWED_HOSTS` | Extra allowed Host names, comma-separated. A Host that is not loopback, a Tailscale IP, `*.ts.net`, or listed here is rejected with 400 to block DNS rebinding |
 
 ### 4. Start the service
 
@@ -88,6 +91,14 @@ set -a; . ~/.config/openclaw/whiteboard.env; set +a
 
 > **Security boundary**: `run.py` refuses to bind public addresses (`0.0.0.0` / `::`)
 > at startup. Only loopback, Tailscale (`100.x` / `fd..`) and RFC1918 private ranges are allowed.
+
+The service checks the browser `Host` header. By default it accepts loopback, addresses listed in `WHITEBOARD_BIND_HOSTS`, Tailscale IPs, and `*.ts.net`. To open the board by a LAN IP, a `.local` name, a short Tailscale name, a custom domain, or the host name used by the OpenClaw Portal reverse proxy, add those names to `WHITEBOARD_ALLOWED_HOSTS`, for example:
+
+```bash
+WHITEBOARD_ALLOWED_HOSTS=192.168.1.10,raspberrypi,raspberrypi.local,board.example.com,portal.tailnet.ts.net
+```
+
+A port (`raspberrypi.local:18790`) or an IPv6 literal (`[fd00::1]:18790`) is accepted; only the host part is compared. The login cookie `wb_token` uses `SameSite=Lax`: `/canvas` is isolated with a CSP sandbox, and clicking back to `/board` still needs the signed-in cookie. Cross-site POST requests still omit that cookie.
 
 ### 5. Register the hook mapping in OpenClaw
 
@@ -206,7 +217,7 @@ Supported ops: `section` / `sticky` / `box` / `arrow` / `todo` / `code` / `updat
 2. Every AI task first reads `board_topology.json` + `board_state.json`.
 3. **Never wipe the whole board** (unless the user explicitly asks to "clear and redraw").
 4. **Never hand-write raw Excalidraw JSON** — always go through `elements.py`.
-5. Check `revision_base` before every write; on mismatch, abort and report the current revision.
+5. Include `revision_base` on every write; a missing or mismatched value aborts and reports the current revision.
 
 ## Tests
 
@@ -218,10 +229,6 @@ venv/bin/python -m pytest tests/ -q
 
 This project is released under the **MIT License**, matching [Excalidraw](https://github.com/excalidraw/excalidraw).
 
-The frontend loads Excalidraw (MIT):
-
-```html
-<script src="https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
-```
+The frontend loads vendored React 18.3.1 and Excalidraw 0.17.6 (MIT) from `/vendor/`, so the board works offline and does not depend on a public CDN.
 
 See [LICENSE](LICENSE).
