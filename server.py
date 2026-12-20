@@ -87,6 +87,7 @@ PORTAL_URL_FILE = DATA_DIR / "portal_url.json"
 BOARD_TOPOLOGY_FILE = DATA_DIR / "board_topology.json"
 COMMENTS_QUEUE_FILE = DATA_DIR / "comments_queue.json"
 CANVAS_OUTPUT_FILE = DATA_DIR / "canvas_output.html"
+MAX_CANVAS_BACKUPS = 10
 JOB_STATE_FILE = DATA_DIR / "job_state.json"
 
 GATEWAY_URL = os.getenv("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789").rstrip("/")
@@ -467,6 +468,38 @@ def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
         except OSError:
             logger.warning("failed to move snapshot %s to trash", old.name, exc_info=True)
     _prune_trash()
+
+
+def _backup_canvas_output() -> Optional[Path]:
+    """Keep the previous finished canvas before a rebuild overwrites it."""
+    path = CANVAS_OUTPUT_FILE
+    try:
+        if not path.is_file():
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        logger.warning("canvas backup skipped; the current file could not be read", exc_info=True)
+        return None
+    if not raw.strip():
+        return None
+    backup_dir = path.parent / "canvas_backups"
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        dest = backup_dir / ("canvas_output_%s.html" % stamp)
+        dest.write_bytes(raw)
+        os.chmod(dest, 0o600)
+    except OSError:
+        logger.warning("canvas backup failed", exc_info=True)
+        return None
+    try:
+        backups = sorted(backup_dir.glob("canvas_output_*.html"), key=lambda p: p.name, reverse=True)
+        for old in backups[MAX_CANVAS_BACKUPS:]:
+            old.unlink()
+    except OSError:
+        logger.warning("canvas backup prune failed", exc_info=True)
+    logger.info("canvas backup created name=%s", dest.name)
+    return dest
 
 
 def _prune_trash(keep: Optional[int] = None) -> None:
@@ -1438,6 +1471,12 @@ _VENDOR_TYPES = {
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
 }
+_VENDOR_HASH_RE = __import__("re").compile(r"(?:^|[-_.])[0-9a-f]{8,}(?:\.|$)")
+
+
+def _vendor_name_has_content_hash(name: str) -> bool:
+    """Hashed chunk and locale files can be cached forever; unhashed entry files cannot."""
+    return bool(_VENDOR_HASH_RE.search(name or ""))
 
 
 @app.get("/vendor/{name:path}")
@@ -1459,10 +1498,15 @@ async def serve_vendor(name: str) -> Response:
             "找不到前端資源",
             "The frontend asset was not found",
         )
+    cache = (
+        "public, max-age=31536000, immutable"
+        if _vendor_name_has_content_hash(path.name)
+        else "no-cache"
+    )
     return FileResponse(
         path,
         media_type=media,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={"Cache-Control": cache},
     )
 
 
@@ -1881,6 +1925,7 @@ async def export_board_to_canvas(request: Request, lang: str = "zh-TW") -> JSONR
     async with board_lock:
         state = await run_in_threadpool(board_store.read)
         await run_in_threadpool(rebuild_topology, state, [])
+    await run_in_threadpool(_backup_canvas_output)
     script = BASE_DIR / "scripts" / "wb_build_canvas.py"
     try:
         proc = await run_in_threadpool(

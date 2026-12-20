@@ -155,9 +155,10 @@ body {
 /* Conflict notice */
 .banner {
   position: fixed; z-index: 25;
-  inset-block-start: calc(var(--bar-h) + .5rem); inset-inline: 50%;
+  inset-block-start: calc(var(--bar-h) + .5rem); inset-inline-start: 50%;
   transform: translateX(-50%);
   display: flex; align-items: center; gap: .6rem;
+  inline-size: max-content; max-inline-size: min(56rem, calc(100vw - 2rem));
   padding: .5rem .8rem; border-radius: 10px;
   background: #fff3bf; border: 1px solid #f08c00; color: #7c4a03;
   font-size: .82rem; box-shadow: 0 6px 20px rgba(0,0,0,.12);
@@ -1931,6 +1932,11 @@ function WhiteboardApp() {
   var unsavedRef = useRef(false);
   var retryCountRef = useRef(0);
   var unsavedToastShownRef = useRef(false);
+  var syncSeqRef = useRef(0);
+  var syncInFlightRef = useRef(false);
+  var syncFailedRef = useRef(false);
+  var conflictDirtyRef = useRef(false);
+  var latestSceneRef = useRef(null);
 
   var buildSyncBody = function (elements, appState, selected, force) {
     var filesToSend = {};
@@ -1974,17 +1980,43 @@ function WhiteboardApp() {
     }
   };
 
-  var clearUnsaved = function () {
+  var clearUnsavedIfCurrent = function (seq) {
+    if (seq !== syncSeqRef.current) { return false; }
     pendingSyncRef.current = null;
     unsavedRef.current = false;
+    conflictDirtyRef.current = false;
+    syncFailedRef.current = false;
     retryCountRef.current = 0;
     unsavedToastShownRef.current = false;
     setFailed(false);
+    return true;
+  };
+
+  var latestSceneArgs = function () {
+    var api = excalidrawAPI.current;
+    if (api && api.getSceneElements && api.getAppState) {
+      var appState = api.getAppState();
+      var selected = Object.keys(appState.selectedElementIds || {}).filter(function (id) {
+        return appState.selectedElementIds[id];
+      });
+      return { elements: api.getSceneElements(), appState: appState, selected: selected, force: false };
+    }
+    return latestSceneRef.current;
   };
 
   var flushPendingSync = function () {
+    // A conflict must stay local until the user chooses reload or overwrite.
+    if (conflictRef.current || conflictDirtyRef.current) { return; }
+    // Do not resend a request that is already in flight with the same baseRevision.
+    if (syncInFlightRef.current && !syncFailedRef.current) { return; }
+    var latest = latestSceneArgs();
     var body = pendingSyncRef.current;
-    if (!body || conflictRef.current) { return; }
+    if (latest) {
+      body = buildSyncBody(latest.elements, latest.appState, latest.selected, latest.force);
+      delete body._filesToSend;
+      pendingSyncRef.current = body;
+    }
+    if (!body) { return; }
     var raw = JSON.stringify(body);
     // keepalive bodies are capped at 64 KiB; a larger board stays marked unsaved
     // so beforeunload can still ask the user before leaving.
@@ -1992,6 +2024,9 @@ function WhiteboardApp() {
       unsavedRef.current = true;
       return;
     }
+    var seq = syncSeqRef.current;
+    window.clearTimeout(syncTimer.current);
+    syncInFlightRef.current = true;
     try {
       fetch("/api/board/sync", {
         method: "POST",
@@ -1999,13 +2034,38 @@ function WhiteboardApp() {
         headers: { "Content-Type": "application/json" },
         body: raw,
         keepalive: true
+      }).then(function (res) {
+        return res.json().then(function (payload) {
+          syncInFlightRef.current = false;
+          if (res.status < 400 && payload && payload.revision && seq === syncSeqRef.current) {
+            lastKnownRevision.current = payload.revision;
+            setRevision(payload.revision);
+            clearUnsavedIfCurrent(seq);
+            setStatusMsg("status.connected");
+          } else if (res.status === 409) {
+            conflictRef.current = true;
+            conflictDirtyRef.current = true;
+            unsavedRef.current = true;
+            setConflict({ revision: (payload && payload.revision) || null });
+            setStatusMsg("status.contentConflict");
+          } else if (res.status >= 400) {
+            syncFailedRef.current = true;
+            unsavedRef.current = true;
+          }
+        });
+      }).catch(function () {
+        syncInFlightRef.current = false;
+        syncFailedRef.current = true;
+        unsavedRef.current = true;
       });
     } catch (err) {
+      syncInFlightRef.current = false;
+      syncFailedRef.current = true;
       unsavedRef.current = true;
     }
   };
 
-  var scheduleRetry = function (elements, appState, selected, force) {
+  var scheduleRetry = function () {
     if (retryCountRef.current >= 5) {
       markUnsaved(t("toast.unsavedStopped"), "status.unsavedStopped");
       return;
@@ -2014,7 +2074,9 @@ function WhiteboardApp() {
     retryCountRef.current += 1;
     window.clearTimeout(syncTimer.current);
     syncTimer.current = window.setTimeout(function () {
-      scheduleSync(elements, appState, selected, force);
+      var latest = latestSceneArgs();
+      if (!latest) { return; }
+      scheduleSync(latest.elements, latest.appState, latest.selected, latest.force);
     }, delay);
   };
 
@@ -2022,19 +2084,27 @@ function WhiteboardApp() {
     if (conflictRef.current && !force) { return; }
     // When the load failed, automatic sync is forbidden: the local scene is unreliable and sending it back would overwrite the server content.
     if (loadFailedRef.current && !force) { return; }
+    latestSceneRef.current = { elements: elements, appState: appState, selected: selected, force: !!force };
+    syncSeqRef.current += 1;
+    var requestSeq = syncSeqRef.current;
     var pendingBody = buildSyncBody(elements, appState, selected, force);
     var filesToSend = pendingBody._filesToSend || {};
     delete pendingBody._filesToSend;
     pendingSyncRef.current = pendingBody;
     unsavedRef.current = true;
+    syncFailedRef.current = false;
     window.clearTimeout(syncTimer.current);
     syncTimer.current = window.setTimeout(function () {
       var syncBody = pendingSyncRef.current || pendingBody;
+      var sendSeq = requestSeq;
+      syncInFlightRef.current = true;
       API.sync(syncBody).then(function (res) {
+        syncInFlightRef.current = false;
         if (res.status === 409) {
-          // Keep the local scene, but do not flush the conflicting payload on unload.
-          clearUnsaved();
+          // Keep the local edits and warn on unload, but never auto-overwrite the remote board.
           conflictRef.current = true;
+          conflictDirtyRef.current = true;
+          unsavedRef.current = true;
           var remoteRev = (res.body && res.body.revision) || null;
           if (remoteRev) {
             lastKnownRevision.current = remoteRev;
@@ -2046,10 +2116,19 @@ function WhiteboardApp() {
           return;
         }
         if (res.status < 400 && res.body && res.body.revision) {
-          clearUnsaved();
-          setStatusMsg("status.connected");
           lastKnownRevision.current = res.body.revision;
           setRevision(res.body.revision);
+          if (!clearUnsavedIfCurrent(sendSeq)) {
+            // A newer edit arrived while this request was in flight. Keep it dirty
+            // and sync the latest scene against the revision this response just published.
+            unsavedRef.current = true;
+            var newer = latestSceneArgs();
+            if (newer) {
+              scheduleSync(newer.elements, newer.appState, newer.selected, newer.force);
+            }
+            return;
+          }
+          setStatusMsg("status.connected");
           Object.keys(filesToSend).forEach(function (fid) {
             uploadedFileIds.current[fid] = true;
           });
@@ -2083,13 +2162,16 @@ function WhiteboardApp() {
         } else if (res.status === 400 || res.status === 413 || res.status === 422 || res.status === 428) {
           markUnsaved(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.unsaved"), "status.unsavedStopped");
         } else if (res.status >= 400) {
+          syncFailedRef.current = true;
           markUnsaved(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.unsaved"));
-          scheduleRetry(elements, appState, selected, force);
+          scheduleRetry();
         }
         forcePending.current = false;
       }).catch(function () {
+        syncInFlightRef.current = false;
+        syncFailedRef.current = true;
         markUnsaved(t("toast.unsaved"));
-        scheduleRetry(elements, appState, selected, force);
+        scheduleRetry();
         forcePending.current = false;
       });
     }, 700);
@@ -2217,6 +2299,9 @@ function WhiteboardApp() {
 
   var handleReload = useCallback(function () {
     conflictRef.current = false;
+    conflictDirtyRef.current = false;
+    unsavedRef.current = false;
+    pendingSyncRef.current = null;
     setConflict(null);
     loadState().then(function () {
       setStatusMsg("status.reloaded");
@@ -2233,6 +2318,7 @@ function WhiteboardApp() {
       return appState.selectedElementIds[id];
     });
     conflictRef.current = false;
+    conflictDirtyRef.current = false;
     setConflict(null);
     setStatusMsg("status.overwriting");
     forcePending.current = true;
@@ -2634,7 +2720,7 @@ function WhiteboardApp() {
 
   useEffect(function () {
     var onLeave = function (ev) {
-      if (!pendingSyncRef.current && !unsavedRef.current) { return; }
+      if (!pendingSyncRef.current && !unsavedRef.current && !conflictDirtyRef.current) { return; }
       flushPendingSync();
       if (ev && ev.type === "beforeunload") {
         ev.preventDefault();

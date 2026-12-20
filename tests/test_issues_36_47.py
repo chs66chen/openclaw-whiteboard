@@ -726,3 +726,62 @@ def test_protected_routes_are_enumerated(monkeypatch, tmp_path):
             concrete = path.replace("{thread_id}", "missing").replace("{name}", "missing.json")
             res = client.request(method, concrete, json={} if method == "POST" else None)
             assert res.status_code in (401, 422), "%s %s -> %s" % (method, concrete, res.status_code)
+
+
+def test_allowed_hosts_accept_lan_local_and_ipv6(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "WHITEBOARD_ALLOWED_HOSTS",
+        "192.168.1.10,raspberrypi,raspberrypi.local,board.example.com,[fd00::1]:18790",
+    )
+    assert server._host_allowed("192.168.1.10:18790") is True
+    assert server._host_allowed("raspberrypi") is True
+    assert server._host_allowed("raspberrypi.local:18790") is True
+    assert server._host_allowed("board.example.com") is True
+    assert server._host_allowed("[fd00::1]:18790") is True
+    assert server._host_allowed("evil.example") is False
+    with _client(monkeypatch, tmp_path) as client:
+        ok = client.get("/api/health", headers={"Host": "raspberrypi.local:18790"})
+        assert ok.status_code == 200
+        denied = client.get("/api/health", headers={"Host": "192.168.9.9"})
+        assert denied.status_code == 400
+
+
+def test_unlisted_private_ip_is_rejected_without_allow_list(monkeypatch):
+    monkeypatch.delenv("WHITEBOARD_ALLOWED_HOSTS", raising=False)
+    monkeypatch.setenv("WHITEBOARD_BIND_HOSTS", "127.0.0.1")
+    assert server._host_allowed("192.168.1.10") is False
+
+
+def test_vendor_cache_headers_depend_on_content_hash(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        main = client.get("/vendor/react.production.min.js")
+        assert main.status_code == 200
+        assert "no-cache" in main.headers.get("cache-control", "")
+        assert "immutable" not in main.headers.get("cache-control", "")
+        chunk = client.get("/vendor/excalidraw-assets/vendor-677e88ca78c86bddf13d.js")
+        assert chunk.status_code == 200
+        assert "immutable" in chunk.headers.get("cache-control", "")
+        font = client.get("/vendor/excalidraw-assets/Virgil.woff2")
+        assert font.status_code == 200
+        assert "immutable" not in font.headers.get("cache-control", "")
+
+
+def test_export_backs_up_previous_canvas(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        server.CANVAS_OUTPUT_FILE.write_text("<html>舊成品頁</html>", encoding="utf-8")
+        res = client.post("/api/board/export", headers=AUTH)
+        assert res.status_code == 200
+        backups = list((tmp_path / "canvas_backups").glob("canvas_output_*.html"))
+        assert backups, "覆蓋前必須備份舊成品頁"
+        assert any("舊成品頁" in path.read_text(encoding="utf-8") for path in backups)
+        mode = backups[0].stat().st_mode & 0o777
+        assert mode == 0o600
+
+
+def test_frontend_sync_uses_sequence_and_conflict_guard():
+    html = (PROJECT / "frontend" / "board.html").read_text(encoding="utf-8")
+    assert "syncSeqRef" in html
+    assert "syncInFlightRef" in html
+    assert "conflictDirtyRef" in html
+    assert "clearUnsavedIfCurrent" in html
+    assert "getSceneElements()" in html

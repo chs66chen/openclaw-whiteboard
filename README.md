@@ -80,6 +80,7 @@ This creates `~/.config/openclaw/whiteboard.env` (mode `0600`) containing:
 | `OPENCLAW_HOOK_PATH` | Hook path, default `/hooks/whiteboard` |
 | `WHITEBOARD_PORT` | Whiteboard service port, default `18790` |
 | `WHITEBOARD_BIND_HOSTS` | Allowed bind addresses (loopback / Tailscale / RFC1918 only) |
+| `WHITEBOARD_ALLOWED_HOSTS` | Extra allowed Host names, comma-separated. A Host that is not loopback, a Tailscale IP, `*.ts.net`, or listed here is rejected with 400 to block DNS rebinding |
 
 ### 4. Start the service
 
@@ -90,6 +91,14 @@ set -a; . ~/.config/openclaw/whiteboard.env; set +a
 
 > **Security boundary**: `run.py` refuses to bind public addresses (`0.0.0.0` / `::`)
 > at startup. Only loopback, Tailscale (`100.x` / `fd..`) and RFC1918 private ranges are allowed.
+
+The service checks the browser `Host` header. By default it accepts loopback, addresses listed in `WHITEBOARD_BIND_HOSTS`, Tailscale IPs, and `*.ts.net`. To open the board by a LAN IP, a `.local` name, a short Tailscale name, a custom domain, or the host name used by the OpenClaw Portal reverse proxy, add those names to `WHITEBOARD_ALLOWED_HOSTS`, for example:
+
+```bash
+WHITEBOARD_ALLOWED_HOSTS=192.168.1.10,raspberrypi,raspberrypi.local,board.example.com,portal.tailnet.ts.net
+```
+
+A port (`raspberrypi.local:18790`) or an IPv6 literal (`[fd00::1]:18790`) is accepted; only the host part is compared. The login cookie `wb_token` uses `SameSite=Lax`: `/canvas` is isolated with a CSP sandbox, and clicking back to `/board` still needs the signed-in cookie. Cross-site POST requests still omit that cookie.
 
 ### 5. Register the hook mapping in OpenClaw
 
