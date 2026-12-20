@@ -45,13 +45,14 @@ import pytest
 PROJECT = Path(__file__).resolve().parents[1]
 BOARD_HTML = PROJECT / "frontend" / "board.html"
 
-# The CDN assets the page pulls in (React 18 UMD + Excalidraw).
+# The vendored assets the page loads (React 18.3.1 UMD + Excalidraw 0.17.6).
+VENDOR_DIR = PROJECT / "frontend" / "vendor"
 CDN_ASSETS = (
-    "https://unpkg.com/react@18/umd/react.production.min.js",
-    "https://unpkg.com/react-dom@18/umd/react-dom.min.js",
-    "https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js",
+    "/vendor/react.production.min.js",
+    "/vendor/react-dom.production.min.js",
+    "/vendor/excalidraw.production.min.js",
 )
-CDN_PROBE = "https://unpkg.com/react@18/umd/react.production.min.js"
+CDN_PROBE = str(VENDOR_DIR / "react.production.min.js")
 
 # A fake origin: the page is served from it via request interception, so the
 # relative API calls ("/api/board/state", ...) stay same-origin and
@@ -133,13 +134,8 @@ def _chromium_executable() -> str | None:
 
 
 def _cdn_reachable() -> bool:
-    """True when the CDN assets the page needs can be fetched."""
-    try:
-        req = urllib.request.Request(CDN_PROBE, method="GET")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.status == 200 and bool(resp.read(64))
-    except Exception:
-        return False
+    """True when the vendored frontend assets are present on disk."""
+    return all((VENDOR_DIR / Path(name).name).is_file() for name in CDN_ASSETS)
 
 
 def _board_html() -> str:
@@ -507,8 +503,8 @@ def chromium_binary() -> str:
 def cdn_ok() -> bool:
     if not _cdn_reachable():
         pytest.skip(
-            "the page's CDN assets (unpkg.com: React 18 UMD + Excalidraw) are "
-            "unreachable from this host, so the frontend cannot be executed"
+            "the vendored frontend assets (React 18.3.1 + Excalidraw 0.17.6) "
+            "are missing, so the frontend cannot be executed"
         )
     return True
 
@@ -586,9 +582,23 @@ class BoardSession:
         if url.startswith(BOARD_URL):
             route.fulfill(status=200, content_type="text/html; charset=utf-8", body=self.html)
             return
-        if "unpkg.com" in url:
-            route.continue_()
-            return
+        if "/vendor/" in url:
+            rel = url.split("/vendor/", 1)[-1].split("?", 1)[0]
+            asset = (VENDOR_DIR / rel).resolve()
+            try:
+                asset.relative_to(VENDOR_DIR.resolve())
+            except ValueError:
+                route.fulfill(status=404, body=b"missing")
+                return
+            if asset.is_file():
+                suffix = asset.suffix.lower()
+                ctype = {
+                    ".js": "application/javascript",
+                    ".woff2": "font/woff2",
+                    ".txt": "text/plain; charset=utf-8",
+                }.get(suffix, "application/octet-stream")
+                route.fulfill(status=200, content_type=ctype, body=asset.read_bytes())
+                return
         if "/api/board/state" in url:
             body = {"revision": 7, "elements": [], "files": {}, "viewport": {}}
         elif "/api/board/discussions" in url:

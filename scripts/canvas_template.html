@@ -62,6 +62,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
   transition: inset-block-start .15s ease;
 }
 .skip-link:focus { inset-block-start: 0; }
+.site-nav {
+  display: flex; gap: 1rem; align-items: center;
+  padding: .75rem clamp(1rem, 4vw, 2rem);
+  background: var(--surface); border-block-end: 1px solid var(--border);
+}
+.site-nav a { color: var(--accent); text-decoration: none; font-weight: 650; }
+.site-nav a[aria-current="page"] { color: var(--text); }
 .masthead {
   background: linear-gradient(160deg, var(--accent-soft), var(--surface) 70%);
   border-block-end: 1px solid var(--border);
@@ -208,6 +215,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 </head>
 <body>
 <a class="skip-link" href="#report">{{SKIP_LINK}}</a>
+<nav class="site-nav" aria-label="白板導覽 / Whiteboard navigation">
+  <a href="/board">白板 / Board</a>
+  <a href="/canvas" aria-current="page">成品 / Canvas</a>
+</nav>
 <header class="masthead">
   <div class="masthead__inner">
     <p class="eyebrow">{{EYEBROW}}</p>

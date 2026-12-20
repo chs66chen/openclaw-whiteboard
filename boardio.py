@@ -507,7 +507,7 @@ def elements_hash(elements: Iterable[Dict[str, Any]]) -> str:
         ensure_ascii=False,
         default=str,
     )
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    return hashlib.sha1(payload.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def validate_element_points(elements: Iterable[Any]) -> Optional[Tuple[str, str]]:
@@ -1152,6 +1152,7 @@ def write_state(
     ] = None,
     audit: Optional[Dict[str, Any]] = None,
     path: Path = BOARD_STATE_FILE,
+    on_before_write: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """The "read -> compare -> write" is performed inside the cross-process
     lock.
@@ -1290,6 +1291,11 @@ def write_state(
             # an audit record (time, snapshot path, reason) is left for the
             # traceability and the recovery.
             state["last_overwrite"] = audit
+
+        # The caller can snapshot the pre-write file while this lock is still
+        # held, so the snapshot cannot race with another writer.
+        if on_before_write is not None:
+            on_before_write()
 
         write_json_atomic(path, state)
 

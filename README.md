@@ -60,6 +60,8 @@ cd openclaw-whiteboard
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# For development and tests:
+# venv/bin/pip install -r requirements-dev.txt
 ```
 
 ### 3. Generate the environment file
@@ -206,7 +208,7 @@ Supported ops: `section` / `sticky` / `box` / `arrow` / `todo` / `code` / `updat
 2. Every AI task first reads `board_topology.json` + `board_state.json`.
 3. **Never wipe the whole board** (unless the user explicitly asks to "clear and redraw").
 4. **Never hand-write raw Excalidraw JSON** — always go through `elements.py`.
-5. Check `revision_base` before every write; on mismatch, abort and report the current revision.
+5. Include `revision_base` on every write; a missing or mismatched value aborts and reports the current revision.
 
 ## Tests
 
@@ -218,10 +220,6 @@ venv/bin/python -m pytest tests/ -q
 
 This project is released under the **MIT License**, matching [Excalidraw](https://github.com/excalidraw/excalidraw).
 
-The frontend loads Excalidraw (MIT):
-
-```html
-<script src="https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
-```
+The frontend loads vendored React 18.3.1 and Excalidraw 0.17.6 (MIT) from `/vendor/`, so the board works offline and does not depend on a public CDN.
 
 See [LICENSE](LICENSE).

@@ -6,9 +6,10 @@
 <!-- Deployers can customize the fixed entry points with free-form labels, e.g.: LAN:192.168.1.10,Tailscale:100.64.0.1 -->
 <meta name="whiteboard-entries" content="" />
 <title data-i18n="page.title">OpenClaw 互動白板</title>
-<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
+<script src="/vendor/react.production.min.js"></script>
+<script src="/vendor/react-dom.production.min.js"></script>
+<script>window.EXCALIDRAW_ASSET_PATH = "/vendor/";</script>
+<script src="/vendor/excalidraw.production.min.js"></script>
 <style>
 :root {
   --bar-h: 3.75rem;
@@ -391,6 +392,7 @@ var I18N = {
     "status.canvasReady": "成品畫布已生成",
     "status.disconnected": "連線中斷，{sec} 秒後重連",
     "status.contentConflict": "白板內容衝突，自動同步已暫停",
+    "status.unsaved": "尚未儲存，正在重試…",
     "status.thinking": "OpenClaw 思考與繪製中…",
     "status.askFailed": "指令送出失敗",
     "status.queued": "已排隊（第 {pos} 位），前一項完成後自動執行",
@@ -407,6 +409,7 @@ var I18N = {
     "toast.loadFailed": "白板載入失敗（伺服器內容未載入，空場景保護已啟動），自動同步已暫停；請按「重新載入」",
     "toast.loadFailedNoServer": "白板載入失敗：無法取得伺服器內容，自動同步已暫停；請按「重新載入」重試",
     "toast.conflictRemote": "白板已被其他端更新：可重新載入，或以本機內容覆蓋",
+    "toast.unsaved": "自動儲存失敗，變更仍留在本機；請勿關閉分頁，系統會再試一次",
     "toast.keptMissing": "本地場景缺少 {n} 個元素，伺服器已保留；請重新載入以取得完整內容",
     "toast.merged": "已合併其他端的變更（新增 {added}、更新 {updated} 個元素）",
     "toast.askFailed": "指令送出失敗：{detail}",
@@ -658,6 +661,7 @@ var I18N = {
     "status.canvasReady": "Canvas generated",
     "status.disconnected": "Disconnected, reconnecting in {sec}s",
     "status.contentConflict": "Board content conflict, auto-sync is paused",
+    "status.unsaved": "Not saved yet, retrying…",
     "status.thinking": "OpenClaw is thinking and drawing…",
     "status.askFailed": "Failed to send the command",
     "status.queued": "Queued (position {pos}); it runs after the previous one finishes",
@@ -674,6 +678,7 @@ var I18N = {
     "toast.loadFailed": "The board failed to load (the server content was not loaded; the empty-scene guard is active); auto-sync is paused. Press \"Reload\".",
     "toast.loadFailedNoServer": "The board failed to load: could not fetch the server content; auto-sync is paused. Press \"Reload\" to retry.",
     "toast.conflictRemote": "The board was updated elsewhere: reload it, or overwrite it with the local content",
+    "toast.unsaved": "Auto-save failed. The changes are still on this device; do not close the tab, a retry will follow",
     "toast.keptMissing": "The local scene is missing {n} elements (kept by the server); reload to get the complete content",
     "toast.merged": "Merged changes from other clients (added {added}, updated {updated} elements)",
     "toast.askFailed": "Failed to send the command: {detail}",
@@ -1913,6 +1918,32 @@ function WhiteboardApp() {
     };
   }, [applyRemoteScene]);
 
+  var pendingSyncRef = useRef(null);
+  var unsavedRef = useRef(false);
+
+  var markUnsaved = function (detail) {
+    unsavedRef.current = true;
+    setFailed(true);
+    setStatusMsg("status.unsaved");
+    flash(detail || t("toast.unsaved"));
+  };
+
+  var flushPendingSync = function () {
+    var body = pendingSyncRef.current;
+    if (!body) { return; }
+    try {
+      fetch("/api/board/sync", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        keepalive: true
+      });
+    } catch (err) {
+      unsavedRef.current = true;
+    }
+  };
+
   var scheduleSync = useCallback(function (elements, appState, selected, force) {
     if (conflictRef.current && !force) { return; }
     // When the load failed, automatic sync is forbidden: the local scene is unreliable and sending it back would overwrite the server content.
@@ -1936,7 +1967,7 @@ function WhiteboardApp() {
           created: meta.created || Date.now()
         };
       });
-      API.sync({
+      var syncBody = {
         elements: elements,
         appState: { viewBackgroundColor: appState.viewBackgroundColor },
         files: Object.keys(filesToSend).length ? filesToSend : undefined,
@@ -1949,7 +1980,9 @@ function WhiteboardApp() {
         selectedIds: selected,
         baseRevision: lastKnownRevision.current,
         force: !!force
-      }).then(function (res) {
+      };
+      pendingSyncRef.current = syncBody;
+      API.sync(syncBody).then(function (res) {
         if (res.status === 409) {
           // Keep the local scene (without losing unsaved changes), pause automatic sync and let the user choose how to handle it
           conflictRef.current = true;
@@ -1965,6 +1998,8 @@ function WhiteboardApp() {
           return;
         }
         if (res.status < 400 && res.body && res.body.revision) {
+          pendingSyncRef.current = null;
+          unsavedRef.current = false;
           lastKnownRevision.current = res.body.revision;
           setRevision(res.body.revision);
           Object.keys(filesToSend).forEach(function (fid) {
@@ -1998,11 +2033,24 @@ function WhiteboardApp() {
         } else if (res.status >= 400) {
           if (res.body && res.body.corrupt) {
             loadFailedRef.current = true;
+            setFailed(true);
+            setStatusMsg("status.loadFailed");
+            flash(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.loadFailedNoServer"));
+          } else {
+            markUnsaved(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.unsaved"));
+            window.clearTimeout(syncTimer.current);
+            syncTimer.current = window.setTimeout(function () {
+              scheduleSync(elements, appState, selected, force);
+            }, 2000);
           }
-          setFailed(true);
-          setStatusMsg("status.loadFailed");
-          flash(pickMsg(res.body, "error") || pickMsg(res.body, "detail") || t("toast.loadFailedNoServer"));
         }
+        forcePending.current = false;
+      }).catch(function () {
+        markUnsaved(t("toast.unsaved"));
+        window.clearTimeout(syncTimer.current);
+        syncTimer.current = window.setTimeout(function () {
+          scheduleSync(elements, appState, selected, force);
+        }, 2000);
         forcePending.current = false;
       });
     }, 700);
@@ -2530,6 +2578,26 @@ function WhiteboardApp() {
     loadSnapshots();
     loadDiscussions();
   }, [loadTemplates, loadSnapshots, loadDiscussions]);
+
+  useEffect(function () {
+    var onLeave = function (ev) {
+      if (!pendingSyncRef.current && !unsavedRef.current) { return; }
+      flushPendingSync();
+      if (ev && ev.type === "beforeunload") {
+        ev.preventDefault();
+        ev.returnValue = "";
+      }
+    };
+    var onHide = function () {
+      if (document.hidden) { flushPendingSync(); }
+    };
+    window.addEventListener("beforeunload", onLeave);
+    document.addEventListener("visibilitychange", onHide);
+    return function () {
+      window.removeEventListener("beforeunload", onLeave);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
 
   // Countdown timer: redraw every second so the remaining time and the expiry state on the discussion threads update live
   useEffect(function () {

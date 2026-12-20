@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import sys
 import urllib.request
+from pathlib import Path
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18795"
 TOKEN = sys.argv[2] if len(sys.argv) > 2 else "test-token"

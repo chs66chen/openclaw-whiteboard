@@ -59,6 +59,8 @@ cd openclaw-whiteboard
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
+# 開發與測試再安裝：
+# ./venv/bin/pip install -r requirements-dev.txt
 ```
 
 ### 3. 產生環境變數檔
@@ -87,6 +89,7 @@ set -a; . ~/.config/openclaw/whiteboard.env; set +a
 
 > **安全邊界**：`run.py` 啟動時會拒絕綁定公開位址（`0.0.0.0` / `::`），
 > 僅允許 loopback、Tailscale（`100.x` / `fd..`）與 RFC1918 區網位址。
+> 若綁定 RFC1918 區網位址，白板會以明文 HTTP 出現在區網，權杖與 cookie 可能被竊聽；正式使用請在前面加上 TLS。
 
 ### 5. 在 OpenClaw 註冊 hook mapping
 
@@ -205,7 +208,7 @@ venv/bin/python scripts/apply_board.py --spec data/pending_spec.json
 2. AI 每次任務先讀 `board_topology.json` + `board_state.json`。
 3. **嚴禁清空整張白板**（除非使用者明確說「清空重畫」）。
 4. **禁止手寫裸 Excalidraw JSON**，一律走 `elements.py`。
-5. 所有寫入前先檢查 `revision_base`；不符即中止並回報目前版本號。
+5. 所有寫入都必須帶上 `revision_base`；缺少或不符即中止並回報目前版本號。
 
 ## 測試
 
@@ -217,10 +220,6 @@ venv/bin/python -m pytest tests/ -q
 
 本專案以 **MIT** 授權釋出，與 [Excalidraw](https://github.com/excalidraw/excalidraw) 相同授權。
 
-前端載入 Excalidraw（MIT）：
-
-```html
-<script src="https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
-```
+前端改由 `/vendor/` 提供已鎖定版本的 React 18.3.1 與 Excalidraw 0.17.6（MIT），可離線使用，不再依賴公開 CDN。
 
 見 [LICENSE](LICENSE)。

@@ -12,8 +12,9 @@ Usage:
 
 Spec format:
 {
-  "revision_base": 12,            // optional; abort when it differs from the
-                                  // current revision (optimistic lock)
+  "revision_base": 12,            // required; abort when it differs from the
+                                  // current revision (optimistic lock).
+                                  // Pass --no-lock only for an explicit override.
   "operations": [
     {"op": "section", "id": "sec1", "title": "Section name",
      "x": 400, "y": 80, "width": 600, "height": 400},
@@ -554,7 +555,9 @@ def query_board(as_text: bool = False) -> Dict[str, Any]:
     }
 
 
-def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
+def apply_spec(
+    spec: Dict[str, Any], dry_run: bool = False, allow_unlocked: bool = False
+) -> Dict[str, Any]:
     ops = spec.get("operations") or []
     state_path = server.BOARD_STATE_FILE
     try:
@@ -566,14 +569,30 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
     existing = _live_index(current_elements)
 
     base = spec.get("revision_base")
-    if base is not None and int(base) != current_revision:
-        raise BilingualError(
-            "revision 不符：目前 %s，spec 寫 %s。請重新讀取 board_topology.json 後再產生 spec。"
-            % (current_revision, base),
-            "revision mismatch: the current revision is %s while the spec says "
-            "%s. Re-read board_topology.json and regenerate the spec."
-            % (current_revision, base),
-        )
+    if base is None:
+        if not allow_unlocked:
+            raise BilingualError(
+                "缺少 revision_base：每次寫入都必須帶上目前的 revision，才能啟用樂觀鎖。",
+                "revision_base is missing: every write must include the current "
+                "revision so the optimistic lock can run.",
+            )
+    else:
+        try:
+            base = int(base)
+        except (TypeError, ValueError):
+            raise BilingualError(
+                "revision_base 必須是整數，目前是 %r。" % (spec.get("revision_base"),),
+                "revision_base must be an integer, got %r."
+                % (spec.get("revision_base"),),
+            ) from None
+        if base != current_revision:
+            raise BilingualError(
+                "revision 不符：目前 %s，spec 寫 %s。請重新讀取 board_topology.json 後再產生 spec。"
+                % (current_revision, base),
+                "revision mismatch: the current revision is %s while the spec says "
+                "%s. Re-read board_topology.json and regenerate the spec."
+                % (current_revision, base),
+            )
 
     new_elements = build_elements(ops, existing, current_elements)
     now_ms = int(time.time() * 1000)
@@ -627,6 +646,7 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
             base_revision=base,
             merge=_merge,
             path=state_path,
+            on_before_write=server.take_snapshot,
         )
     except boardio.CorruptStateError as exc:
         raise _corrupt_state_error(exc) from None
@@ -640,7 +660,6 @@ def apply_spec(spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
         ) from None
 
     server.rebuild_topology(new_state, [])
-    server.take_snapshot()
 
     # Discussion threads are created only after a successful write (so an
     # aborted revision leaves no side effects behind)
@@ -681,6 +700,11 @@ def main() -> None:
         "--dry-run", action="store_true", help="只預覽不寫入 (preview only, no write)"
     )
     parser.add_argument(
+        "--no-lock",
+        action="store_true",
+        help="允許省略 revision_base（僅限明確覆寫） (allow a missing revision_base)",
+    )
+    parser.add_argument(
         "--query",
         action="store_true",
         help="唯讀：輸出畫布元素摘要 (read-only: print the canvas element summary)",
@@ -710,9 +734,22 @@ def main() -> None:
                 "找不到 spec 檔: " + str(spec_path),
                 "spec file not found: " + str(spec_path),
             )
-        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        try:
+            spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise BilingualError(
+                "spec 不是合法的 JSON：" + str(exc),
+                "the spec is not valid JSON: " + str(exc),
+            ) from None
+        if not isinstance(spec, dict):
+            raise BilingualError(
+                "spec 必須是 JSON 物件",
+                "the spec must be a JSON object",
+            )
 
-        result = apply_spec(spec, dry_run=args.dry_run)
+        result = apply_spec(
+            spec, dry_run=args.dry_run, allow_unlocked=args.no_lock
+        )
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except BilingualError as exc:
         print(exc.zh, file=sys.stderr)
