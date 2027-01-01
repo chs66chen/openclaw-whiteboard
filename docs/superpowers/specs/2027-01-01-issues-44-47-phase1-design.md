@@ -36,10 +36,11 @@
 
 ### 3.2 磁碟布局
 
-索引檔路徑維持呼叫端傳入的 `path`，預設仍是 `data/files.json`。圖檔目錄是該索引檔旁邊的 `files/`：
+索引檔路徑維持呼叫端傳入的 `path`，預設仍是 `data/files.json`。圖檔目錄是索引檔去掉副檔名後的路徑（`index_path.with_suffix("")`）：
 
 - 預設：`data/files.json` + `data/files/<blob>`
 - 測試傳入 `tmp_path / "files.json"` 時：索引在 `tmp_path / "files.json"`，圖檔在 `tmp_path / "files" / <blob>`
+- 同一目錄若有不同索引檔名（例如 `files_a.json`），圖檔目錄跟著變成 `files_a/`，避免互相覆蓋
 
 圖檔檔名是 `sha256(fileId 的 UTF-8 位元組)` 的十六進位字串，避免 fileId 含路徑字元。圖檔內容是完整 dataURL 文字，權限 `0600`。寫入走 `boardio.write_text_atomic`。
 
@@ -78,7 +79,9 @@
 2. 只為本次新增或更新的 id 寫圖檔。
 3. 更新索引中的中繼資料後重寫索引。其他圖檔不得被重寫。
 
-`prune_unreferenced` 的年齡、軟上限、`created == 0` 永不刪除等規則不變。刪除一筆時同時刪索引項目與對應圖檔；圖檔已不存在不算失敗。
+`prune_unreferenced` 的年齡、軟上限、`created == 0` 永不刪除等規則不變。刪除時先從記憶體索引拿掉項目並原子寫回索引，成功後再刪對應圖檔；圖檔已不存在不算失敗。若先刪圖檔再寫索引，寫索引失敗時索引會指向已消失的圖檔，並繼續占用容量配額。
+
+`merge_files` 計算既有檔案大小前，保留 `isinstance(existing, dict)` 檢查。`dataURL` 必須是字串；索引 `size` 若不是整數、是布林、或小於 0，一律當成 0。本次沒有新增、沒有更新、也沒有觸發遷移時，不重寫索引。
 
 容量計算在遷移後只加總索引裡的 `size`，結果必須等於所有 dataURL 字串長度的總和。單檔 8 MB、總量 64 MB、軟上限 48 MB 的數值不變。
 
@@ -110,13 +113,17 @@
 
 `snapshots.py`
 
-- 放入現行 `take_snapshot`、`take_snapshot_if_changed`、`prune_snapshots` 及快照序號。
+- 放入現行 `take_snapshot`、`take_snapshot_if_changed`、`prune_snapshots`、`_prune_trash` 及快照序號。
 - 預設目錄為專案的 `data/snapshots` 與 `data/snapshots/.trash`，狀態檔預設為 `boardio.BOARD_STATE_FILE`。
-- 函式接受可選路徑參數，讓 `server` 把測試裡 monkeypatch 過的 `SNAPSHOTS_DIR` / `BOARD_STATE_FILE` 傳進去。
+- 函式接受可選路徑與上限參數，讓 `server` 把測試裡 monkeypatch 過的 `SNAPSHOTS_DIR` / `TRASH_DIR` / `BOARD_STATE_FILE` / `MAX_SNAPSHOTS` / `MAX_TRASH_FILES` 傳進去，內部呼叫繼續透傳。
 - 損毀狀態只做 `.corrupt-*.json` 備份、不寫入正式快照列表的行為不變。
 - 快照上限 20、超出移入 `.trash` 的行為不變。
 
-`server.rebuild_topology`、`server.take_snapshot`、`server.take_snapshot_if_changed`、`server.prune_snapshots` 保留為薄包裝，把當下的 `BOARD_TOPOLOGY_FILE`、`SNAPSHOTS_DIR`、`TRASH_DIR`、`BOARD_STATE_FILE` 傳給新模組。既有測試若呼叫 `server.rebuild_topology(...)`，行為與寫入位置不變。`server.py` 其他仍使用 `UNNAMED_SECTION` 的地方（例如匯出大綱）改從 `topology` 匯入同一常數。
+`server.rebuild_topology`、`server.take_snapshot`、`server.take_snapshot_if_changed`、`server.prune_snapshots`、`server._prune_trash` 保留為薄包裝，把當下的 `BOARD_TOPOLOGY_FILE`、`SNAPSHOTS_DIR`、`TRASH_DIR`、`BOARD_STATE_FILE`、`MAX_SNAPSHOTS`、`MAX_TRASH_FILES` 傳給新模組。`snapshots.py` 內部呼叫必須把這些參數一路向下傳：`take_snapshot` 呼叫 `prune_snapshots`、`prune_snapshots` 呼叫 `_prune_trash`、`take_snapshot_if_changed` 呼叫 `take_snapshot` 時，不得改回無參預設路徑，否則測試裡的 `server.take_snapshot()` 會清到真實的 `data/snapshots/`。
+
+`prune_snapshots` 與 `_prune_trash` 的 `keep` 預設為 `None`，函式內再讀模組或呼叫端傳入的上限，這樣測試 monkeypatch `server.MAX_TRASH_FILES` 才會生效。既有測試呼叫 `server._prune_trash()` 與 `server.rebuild_topology(...)` 時，行為與寫入位置不變。`server.py` 其他仍使用 `UNNAMED_SECTION` 的地方（例如匯出大綱）改從 `topology` 匯入同一常數。
+
+`tests/test_i18n.py` 的 `test_the_offline_scripts_document_the_missing_title_claim_pass` 目前斷言 `server.py` 含有 `free_text`。搬移後改為斷言 `topology.py` 含有 `free_text`，並確認 `wb_board.py` / `wb_add_e2e_section.py` 的 docstring 仍說明它們沒有正式的分區標題認領流程。`test_the_english_deliverable_keeps_the_markdown_text_verbatim` 呼叫 `wb_board.rebuild_topology` 時，必須把拓撲輸出指到 `tmp_path`，不得覆寫專案真實的 `data/board_topology.json`。
 
 ### 4.2 腳本改接
 
@@ -134,7 +141,7 @@
 
 `scripts/wb_add_sticky.py`、`scripts/wb_rebuild_export_topology.py` 繼續透過 `wb_board` 取得 helper，因此會一併改走新路徑。
 
-`scripts/wb_build_canvas.py` 的 `read_json` 改呼叫 `boardio.read_json`。
+`scripts/wb_build_canvas.py` 維持自己的 `read_json`，不新增 `import boardio`。該腳本以子行程執行時 `sys.path[0]` 是 `scripts/`，且 `tests/test_i18n.py` 的 `fake_repo` 只複製建置所需檔案；為了五行讀檔去依賴 `boardio`（連帶 `fcntl` / `textcrdt`）不划算。建置成品頁時改讀 `frontend/tokens.css` 並內嵌，見第 5 節。
 
 `server.py` 內的 `now_iso` / `read_json` / `write_json_atomic` 已是轉呼叫 `boardio`，本輪保留，避免一次改動所有路由。
 
@@ -170,16 +177,16 @@
 | `--danger` | `#c92a2a` |
 | `--ok` | `#2f9e44` |
 | `--warn` | `#f08c00` |
+| `--hover` | `#f1f3f5` |
 
-`--line` 與 `--border` 同值，讓白板既有的 `--line` 與成品頁既有的 `--border` 都能直接改吃共用檔。
+`--line` 與 `--border` 同值，讓白板既有的 `--line` 與成品頁既有的 `--border` 都能直接改吃共用檔。`--hover` 給白板按鈕與分頁的滑過底色。
 
 套用方式：
 
-- `frontend/board.html` 以 `<link rel="stylesheet" href="/tokens.css">` 載入，刪除重複的 `:root` 定義。頁內寫死的 `#fff`、`#f1f3f5`、`#f0f7ff`、`#f8f9fa` 改為對應 token。便利貼黃 `#fff3bf` 這類元件色可留在原處。
-- `scripts/canvas_template.html` 同樣載入 `/tokens.css`。成品頁淺色值改吃共用 token，因此 `--accent` 會從 `#1a63c9` 改為 `#1971c2`，`--bg` / `--border` 也改為上表的值。範本只保留成品頁專用 token（`--surface-2`、`--radius`、`--shadow`）以及既有的 `prefers-color-scheme: dark` 覆寫；深色覆寫寫在 `/tokens.css` 之後。
-- `server.py` 的 `TOKEN_PAGE` 改連 `/tokens.css`，按鈕與背景改用 token。
-
-`/canvas` 由白板服務提供，絕對路徑 `/tokens.css` 可解析。本輪不處理把 `canvas_output.html` 當本機檔案直接打開的情況。
+- `frontend/board.html` 以 `<link rel="stylesheet" href="/tokens.css">` 載入，刪除重複的 `:root` 定義。頁內寫死的 `#fff`、`#f1f3f5`、`#f0f7ff`、`#f8f9fa` 改為對應 token。`.comment-pin` 與 `.peer-name` 的 `color: #fff`、`.comment-pin` 的 `border: 2px solid #fff`、`.peer-name:hover` 的 `outline` 改為 `var(--accent-ink)` 或 `var(--surface)`。`.btn.primary:hover` 的 `#1864ab` 留作白板專用的按下／滑過色。便利貼黃 `#fff3bf` 這類元件色可留在原處。
+- `/canvas` 的 CSP 維持不變：`style-src 'unsafe-inline'`，且 sandbox 不開 `allow-same-origin`。因此成品頁**不得**改連 `/tokens.css`。`scripts/wb_build_canvas.py` 建置時讀取 `frontend/tokens.css`，把內容內嵌進 `canvas_template.html` 的 `<style>`，佔位符為 `{{SHARED_TOKENS_CSS}}`，放在深色覆寫之前。成品頁淺色值改吃這份內嵌色票，`--accent` 從 `#1a63c9` 改為 `#1971c2`。範本只保留成品頁專用 token（`--surface-2`、`--radius`、`--shadow`）以及既有的 `prefers-color-scheme: dark` 覆寫。`tests/test_i18n.py` 的 `fake_repo` 複製清單加入 `frontend/tokens.css`。
+- `server.py` 的 `TOKEN_PAGE` 改連 `/tokens.css`，按鈕、背景與說明文字改用 token；`<p style="color:#495057">` 改為 `var(--muted)`。
+- `tests/test_i18n_render.py` 的 `BoardSession._route()` 對 `/tokens.css` 回傳 `frontend/tokens.css`，`Content-Type` 為 `text/css; charset=utf-8`。
 
 `tests/test_issues_36_47.py` 的公開路由集合加入 `/tokens.css`。
 
@@ -190,13 +197,13 @@
 新增：
 
 1. 舊格式 `files.json` 經 `read_files` 或 `merge_files` 後，索引不再含 `dataURL`，且 `dataURL` 仍能從 `read_files` 取回。
-2. 已有兩張圖時再 merge 第三張，前兩張圖檔的位元組與 mtime 不變。
+2. 已有兩張圖時再 merge 第三張，前兩張圖檔的位元組、`st_mtime_ns` 與 `st_ino` 不變。
 3. prune 刪除一張未引用舊圖後，對應圖檔消失，其餘圖檔仍在。
-4. 兩個行程同時對同一狀態檔呼叫 `boardio.write_state`，並傳入會依 id upsert 的 `merge` 回呼，各自寫入不同的元素 id。兩個行程都結束後，狀態檔可被 `json.loads` 解析，兩個新元素都在，revision 大於寫入前的值。
+4. 兩個子行程同時對同一狀態檔呼叫 `boardio.write_state`，`merge` 依 id upsert。每個行程寫入 `N = 10` 輪，每輪改自己的元素文字以強制 revision 遞增。兩個行程都結束後，狀態檔可被 `json.loads` 解析，兩個元素都在，且 `revision == before + 2 * N`。測試用 `subprocess.Popen` 或模組頂層函式啟動子行程，不用測試函式內的巢狀 `multiprocessing` worker。
 5. 子行程匯入 `apply_board` 後沒有載入 `server`。
-6. `/tokens.css` 回 200，且 `/board` HTML、權杖頁、canvas 範本都引用 `/tokens.css`，共用 `--accent: #1971c2`。
+6. `/tokens.css` 回 200；`/board` HTML 與權杖頁引用 `/tokens.css`；建置後的成品頁 HTML 內嵌 `--accent: #1971c2`，且 `/canvas` 的 CSP 字串不變。
 
-多行程測試用 `multiprocessing` 啟動子行程，鎖繼續用現有的 `boardio.file_lock`。本輪不新增 Windows 版鎖實作；若目前平台無法匯入 `fcntl`，這則測試以明確理由 skip。
+多行程測試的鎖繼續用現有的 `boardio.file_lock`。本輪不新增 Windows 版鎖實作；若目前平台無法匯入 `fcntl`，這則測試以明確理由 skip。
 
 驗證指令：
 
@@ -213,8 +220,10 @@ UI 變更需在瀏覽器確認：權杖頁、白板、成品頁的主色一致�
 | 遷移中途失敗，索引與圖檔不一致 | 遷移在 filestore 鎖內進行；先寫完全部圖檔，再原子替換索引。索引仍是舊格式時，下次讀取會再遷移。 |
 | 測試仍把 dataURL 寫進索引並直接讀檔斷言 | 更新那些測試，改走 `read_files`。 |
 | apply_board 不再讀 `server.BOARD_STATE_FILE`，測試寫進真實 `data/` | 同步 patch `boardio` / `snapshots` / `topology` 路徑。 |
-| 成品頁深色模式被共用淺色 token 蓋掉 | 深色覆寫留在 canvas 範本，且寫在 `/tokens.css` 之後。 |
+| 成品頁深色模式被共用淺色 token 蓋掉 | 深色覆寫留在 canvas 範本，且寫在內嵌的共用色票之後。 |
+| `/canvas` CSP 封鎖外部樣式表 | 建置期把 `frontend/tokens.css` 內嵌進成品頁，不放寬 CSP 或 sandbox。 |
 | `/tokens.css` 被驗證擋住，權杖頁沒有樣式 | 該路由列入公開路徑，不呼叫 `require_auth`。 |
+| 快照搬移後測試清到真實 `data/snapshots/` | server 包裝把 monkeypatch 過的路徑與上限傳進 `snapshots.py`，內部呼叫繼續透傳。 |
 
 ## 8. 實作順序
 
