@@ -93,9 +93,8 @@ from elements import (  # noqa: E402
     measure_text,
     stable_seed,
 )
-
-
-import server  # noqa: E402
+import snapshots  # noqa: E402
+import topology  # noqa: E402
 
 HIGHLIGHT_COLOR = "#ffd43b"
 HIGHLIGHT_OPACITY = 45
@@ -538,7 +537,7 @@ def _removed_ids(
 def query_board(as_text: bool = False) -> Dict[str, Any]:
     """Read-only: return the canvas summary (no write, no revision bump)."""
     try:
-        state = boardio.read_state(server.BOARD_STATE_FILE)
+        state = boardio.read_state(boardio.BOARD_STATE_FILE)
     except boardio.CorruptStateError as exc:
         raise _corrupt_state_error(exc) from None
     summary = build_summary(state["elements"])
@@ -559,7 +558,7 @@ def apply_spec(
     spec: Dict[str, Any], dry_run: bool = False, allow_unlocked: bool = False
 ) -> Dict[str, Any]:
     ops = spec.get("operations") or []
-    state_path = server.BOARD_STATE_FILE
+    state_path = boardio.BOARD_STATE_FILE
     try:
         current = boardio.read_state(state_path)
     except boardio.CorruptStateError as exc:
@@ -651,7 +650,7 @@ def apply_spec(
             base_revision=base,
             merge=_merge,
             path=state_path,
-            on_before_write=server.take_snapshot,
+            on_before_write=lambda: snapshots.take_snapshot(state_path=state_path),
         )
     except boardio.CorruptStateError as exc:
         raise _corrupt_state_error(exc) from None
@@ -664,7 +663,7 @@ def apply_spec(
             % exc.current_revision,
         ) from None
 
-    server.rebuild_topology(new_state, [])
+    topology.rebuild_topology(new_state, [])
 
     # Discussion threads are created only after a successful write (so an
     # aborted revision leaves no side effects behind)

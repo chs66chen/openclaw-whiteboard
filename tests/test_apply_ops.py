@@ -30,6 +30,8 @@ import boardio  # noqa: E402
 import discussions  # noqa: E402
 import elements  # noqa: E402
 import server  # noqa: E402
+import snapshots  # noqa: E402
+import topology  # noqa: E402
 
 
 def _patch(monkeypatch, tmp_path):
@@ -46,6 +48,10 @@ def _patch(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "CANVAS_OUTPUT_FILE", tmp_path / "canvas_output.html")
     monkeypatch.setattr(server, "JOB_STATE_FILE", tmp_path / "job_state.json")
     monkeypatch.setattr(discussions, "DISCUSSIONS_FILE", tmp_path / "discussions.json")
+    monkeypatch.setattr(boardio, "BOARD_STATE_FILE", tmp_path / "board_state.json")
+    monkeypatch.setattr(snapshots, "SNAPSHOTS_DIR", snaps)
+    monkeypatch.setattr(snapshots, "TRASH_DIR", trash)
+    monkeypatch.setattr(topology, "BOARD_TOPOLOGY_FILE", tmp_path / "board_topology.json")
 
 
 def _seed(els):

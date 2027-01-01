@@ -110,6 +110,8 @@ them:
 | `data/canvas_output.html` | Deliverable output (board → interactive page) |
 | `data/snapshots/` | Snapshot per write (up to 20; older ones move to `.trash/`) |
 | `data/task_done.json` | Task completion marker (releases the queue) |
+| `data/files.json` | Image index (`id` / `mimeType` / `created` / `size`) |
+| `data/files/` | One file per image; each file stores the dataURL |
 
 ## 6. AI Collaboration Queue
 

@@ -38,8 +38,6 @@ from pydantic import BaseModel, Field
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from elements import (  # noqa: E402
-    STICKY_COLORS,
-    container_text_map,
     make_box_with_text,
     make_id,
     normalize_elements,
@@ -70,13 +68,16 @@ import filestore  # noqa: E402
 import pdfimport  # noqa: E402
 import pdfwriter  # noqa: E402
 import sketch  # noqa: E402
+import snapshots  # noqa: E402
 import webcards  # noqa: E402
 import templates  # noqa: E402
+import topology  # noqa: E402
+from topology import UNNAMED_SECTION  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
-SNAPSHOTS_DIR = DATA_DIR / "snapshots"
-TRASH_DIR = SNAPSHOTS_DIR / ".trash"
+SNAPSHOTS_DIR = snapshots.SNAPSHOTS_DIR
+TRASH_DIR = snapshots.TRASH_DIR
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 BOARD_STATE_FILE = DATA_DIR / "board_state.json"
@@ -96,8 +97,8 @@ HOOK_TOKEN = os.getenv("OPENCLAW_HOOKS_TOKEN", "")
 BOARD_TOKEN = os.getenv("WHITEBOARD_TOKEN", "")
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("WHITEBOARD_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
-MAX_SNAPSHOTS = 20
-MAX_TRASH_FILES = 40
+MAX_SNAPSHOTS = snapshots.MAX_SNAPSHOTS
+MAX_TRASH_FILES = snapshots.MAX_TRASH_FILES
 MAX_ELEMENTS = 5000
 MAX_REQUEST_BYTES = 48 * 1024 * 1024
 MAX_TEXT_FIELD = 20000
@@ -106,11 +107,6 @@ AUTH_FAIL_LIMIT = 30
 AUTH_FAIL_MAX_KEYS = 1024
 _AUTH_FAILURES: Dict[str, List[float]] = {}
 _last_task_done_warning: Optional[Tuple[Any, str]] = None
-SECTION_MIN_W = 520
-SECTION_MIN_H = 360
-# Fallback title of a section frame without a title text element.
-# The zh/en pair form keeps both languages readable in the exported outline.
-UNNAMED_SECTION = "未命名分區"
 SSE_POLL_INTERVAL = 0.4
 SSE_KEEPALIVE_SEC = 15.0
 TASK_DONE_FILE = DATA_DIR / "task_done.json"
@@ -255,219 +251,46 @@ def files_path() -> Path:
     return DATA_DIR / "files.json"
 
 
-# --------------------------------------------------------------------------
-# Topology rebuild (for low-token AI reading)
-# --------------------------------------------------------------------------
 def rebuild_topology(state: Dict[str, Any], selected_ids: List[str]) -> Dict[str, Any]:
-    """Rebuild the semantic topology from the board elements (for AI reading).
-
-    Two phases, so the result does not depend on the element order (this fixes
-    the order dependency where a title placed before a rectangle showed up
-    twice in nodes):
-    1. identify every section rectangle first and "claim" its section title.
-    2. then emit sections / nodes / connections; a claimed title never shows
-       up in nodes again.
-    """
-    elements = [el for el in state.get("elements", []) if not el.get("isDeleted")]
-    texts = container_text_map(elements)
-
-    # Free text elements without a containerId (section titles are such),
-    # used for claiming the section titles.  The Markdown block carries user
-    # content, so its headings are never mistaken for a section title.
-    free_texts = [
-        el for el in elements
-        if el.get("type") == "text"
-        and not el.get("containerId")
-        and not str(el.get("id") or "").startswith("tpl_md_")
-    ]
-
-    section_rects = [
-        el
-        for el in elements
-        if el.get("type") == "rectangle"
-        and float(el.get("width") or 0) >= SECTION_MIN_W
-        and float(el.get("height") or 0) >= SECTION_MIN_H
-    ]
-
-    # ── Phase 1: claim the section titles (before the nodes are emitted, so the
-    # result does not depend on the element order) ──
-    claimed_text_ids: set = set()
-    section_titles: Dict[str, str] = {}
-    for sec in section_rects:
-        sx = float(sec.get("x") or 0)
-        sy = float(sec.get("y") or 0)
-        sw = float(sec.get("width") or 0)
-        sh = float(sec.get("height") or 0)
-        best = None
-        best_key = None
-        for cand in free_texts:
-            cid = cand.get("id")
-            if cid in claimed_text_ids:
-                continue
-            cx = float(cand.get("x") or 0)
-            cy = float(cand.get("y") or 0)
-            if sx <= cx <= sx + sw and sy <= cy <= sy + sh:
-                key = (cy, cx)
-                if best_key is None or key < best_key:
-                    best_key = key
-                    best = cand
-        if best is not None:
-            claimed_text_ids.add(best.get("id"))
-            section_titles[sec.get("id")] = best.get("text", "") or ""
-
-    sections: List[Dict[str, Any]] = []
-    nodes: List[Dict[str, Any]] = []
-    connections: List[Dict[str, Any]] = []
-
-    # ── Phase 2: emit the topology ──
-    for el in elements:
-        el_type = el.get("type")
-        el_id = el.get("id")
-        if el_type in ("rectangle", "diamond", "ellipse"):
-            label = texts.get(el_id, "")
-            width = float(el.get("width") or 0)
-            height = float(el.get("height") or 0)
-            is_section = (
-                el_type == "rectangle"
-                and width >= SECTION_MIN_W
-                and height >= SECTION_MIN_H
-            )
-            if is_section:
-                sections.append(
-                    {
-                        "id": el_id,
-                        "title": section_titles.get(el_id) or label or UNNAMED_SECTION,
-                        "bounds": [
-                            round(float(el.get("x") or 0)),
-                            round(float(el.get("y") or 0)),
-                            round(width),
-                            round(height),
-                        ],
-                    }
-                )
-            else:
-                kind = (
-                    "sticky_note"
-                    if el.get("backgroundColor") in STICKY_COLORS
-                    else el_type
-                )
-                nodes.append(
-                    {
-                        "id": el_id,
-                        "type": kind,
-                        "text": label,
-                        "x": round(float(el.get("x") or 0)),
-                        "y": round(float(el.get("y") or 0)),
-                        "w": round(width),
-                        "h": round(height),
-                    }
-                )
-        elif el_type == "text" and not el.get("containerId"):
-            if el_id in claimed_text_ids:
-                continue
-            nodes.append(
-                {
-                    "id": el_id,
-                    "type": "text",
-                    "text": el.get("text", ""),
-                    "x": round(float(el.get("x") or 0)),
-                    "y": round(float(el.get("y") or 0)),
-                }
-            )
-        elif el_type in ("arrow", "line"):
-            connections.append(
-                {
-                    "id": el_id,
-                    "from": (el.get("startBinding") or {}).get("elementId"),
-                    "to": (el.get("endBinding") or {}).get("elementId"),
-                    "label": texts.get(el_id, ""),
-                }
-            )
-
-    topology = {
-        "updated_at": now_iso(),
-        "revision": state.get("revision"),
-        "selected_ids": selected_ids,
-        "sections": sections,
-        "nodes": nodes,
-        "connections": connections,
-    }
-    with boardio.file_lock(BOARD_TOPOLOGY_FILE):
-        write_json_atomic(BOARD_TOPOLOGY_FILE, topology)
-    return topology
-
-
-_snapshot_seq = 0
+    return topology.rebuild_topology(
+        state, selected_ids, topology_path=BOARD_TOPOLOGY_FILE
+    )
 
 
 def take_snapshot() -> Optional[Path]:
-    """Create a board snapshot; returns None on failure or corrupt state (never a bogus path)."""
-    global _snapshot_seq
-    try:
-        with boardio.file_lock(BOARD_STATE_FILE):
-            raw_bytes = BOARD_STATE_FILE.read_bytes()
-            parsed, err = boardio._parse_state_bytes(raw_bytes)
-            if err is not None or parsed is None:
-                # 狀態檔已損毀時僅確保保留 .corrupt-*.json 備份，不寫入正式快照列表以免污染與擠占保留配額
-                boardio._backup_corrupt_file(BOARD_STATE_FILE, raw_bytes)
-                return None
-            _snapshot_seq += 1
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            dest = SNAPSHOTS_DIR / ("board_%s_%04d.json" % (ts, _snapshot_seq))
-            boardio.write_bytes_atomic(dest, raw_bytes, mode=0o600)
-            logger.info("snapshot created name=%s", dest.name)
-    except OSError:
-        # A failed snapshot must not be swallowed and still return dest: that
-        # would point the audit record at a file that does not exist, making
-        # the audit worthless. Return None so the caller can mark the failure.
-        logger.warning("snapshot failed", exc_info=True)
-        return None
-    prune_snapshots()
-    return dest
+    return snapshots.take_snapshot(
+        state_path=BOARD_STATE_FILE,
+        snapshots_dir=SNAPSHOTS_DIR,
+        trash_dir=TRASH_DIR,
+        keep=MAX_SNAPSHOTS,
+        trash_keep=MAX_TRASH_FILES,
+    )
 
 
 def take_snapshot_if_changed() -> Optional[Path]:
-    """Take a snapshot only when the current board differs from the newest one."""
-    try:
-        current = BOARD_STATE_FILE.read_bytes()
-    except OSError:
-        return take_snapshot()
-    newest = None
-    try:
-        files = sorted(SNAPSHOTS_DIR.glob("board_*.json"), key=lambda p: p.name, reverse=True)
-    except OSError:
-        files = []
-    for path in files:
-        if SNAPSHOT_NAME_RE.match(path.name):
-            newest = path
-            break
-    if newest is not None:
-        try:
-            if newest.read_bytes() == current:
-                return newest
-        except OSError:
-            pass
-    return take_snapshot()
+    return snapshots.take_snapshot_if_changed(
+        state_path=BOARD_STATE_FILE,
+        snapshots_dir=SNAPSHOTS_DIR,
+        trash_dir=TRASH_DIR,
+        keep=MAX_SNAPSHOTS,
+        trash_keep=MAX_TRASH_FILES,
+    )
 
 
-def prune_snapshots(keep: int = MAX_SNAPSHOTS) -> None:
-    """Keep the newest keep snapshots; the extra ones move to .trash (they are
-    not deleted, so they stay recoverable)."""
-    try:
-        files = sorted(
-            SNAPSHOTS_DIR.glob("board_*.json"),
-            key=lambda p: p.name,
-            reverse=True,
-        )
-    except OSError:
-        return
-    for old in files[keep:]:
-        try:
-            TRASH_DIR.mkdir(parents=True, exist_ok=True)
-            old.replace(TRASH_DIR / old.name)
-        except OSError:
-            logger.warning("failed to move snapshot %s to trash", old.name, exc_info=True)
-    _prune_trash()
+def prune_snapshots(keep: Optional[int] = None) -> None:
+    snapshots.prune_snapshots(
+        keep=MAX_SNAPSHOTS if keep is None else keep,
+        snapshots_dir=SNAPSHOTS_DIR,
+        trash_dir=TRASH_DIR,
+        trash_keep=MAX_TRASH_FILES,
+    )
+
+
+def _prune_trash(keep: Optional[int] = None) -> None:
+    snapshots._prune_trash(
+        keep=MAX_TRASH_FILES if keep is None else keep,
+        trash_dir=TRASH_DIR,
+    )
 
 
 def _backup_canvas_output() -> Optional[Path]:
@@ -500,20 +323,6 @@ def _backup_canvas_output() -> Optional[Path]:
         logger.warning("canvas backup prune failed", exc_info=True)
     logger.info("canvas backup created name=%s", dest.name)
     return dest
-
-
-def _prune_trash(keep: Optional[int] = None) -> None:
-    if keep is None:
-        keep = MAX_TRASH_FILES
-    try:
-        files = sorted(TRASH_DIR.glob("board_*.json"), key=lambda p: p.name, reverse=True)
-    except OSError:
-        return
-    for old in files[keep:]:
-        try:
-            old.unlink()
-        except OSError:
-            logger.warning("failed to prune trash file %s", old.name, exc_info=True)
 
 
 # --------------------------------------------------------------------------
@@ -1369,15 +1178,16 @@ async def health_check(request: Request) -> Dict[str, Any]:
 TOKEN_PAGE = """<!DOCTYPE html><html lang="zh-TW"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>白板存取權杖 / Whiteboard access token</title>
+<link rel="stylesheet" href="/tokens.css">
 <style>
-body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f1f3f5}
-form{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.08);max-width:22rem}
-input{width:100%;padding:.6rem;margin:.75rem 0;border:1px solid #ced4da;border-radius:6px;box-sizing:border-box}
-button{width:100%;padding:.6rem;background:#1971c2;color:#fff;border:0;border-radius:6px;font-weight:600;cursor:pointer}
+body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:var(--bg)}
+form{background:var(--surface);padding:2rem;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.08);max-width:22rem}
+input{width:100%;padding:.6rem;margin:.75rem 0;border:1px solid var(--line);border-radius:6px;box-sizing:border-box}
+button{width:100%;padding:.6rem;background:var(--accent);color:var(--accent-ink);border:0;border-radius:6px;font-weight:600;cursor:pointer}
 </style></head><body>
 <form onsubmit="event.preventDefault();location.href='/board?token='+encodeURIComponent(this.t.value)">
 <h2>OpenClaw 互動白板 / OpenClaw interactive whiteboard</h2>
-<p style="color:#495057;font-size:.9rem">請輸入白板存取權杖 / Please enter the whiteboard access token</p>
+<p style="color:var(--muted);font-size:.9rem">請輸入白板存取權杖 / Please enter the whiteboard access token</p>
 <input name="t" type="password" autofocus placeholder="存取權杖 / Access token" autocomplete="off">
 <button type="submit">進入白板 / Enter the whiteboard</button>
 </form></body></html>"""
@@ -1477,6 +1287,14 @@ _VENDOR_HASH_RE = __import__("re").compile(r"(?:^|[-_.])[0-9a-f]{8,}(?:\.|$)")
 def _vendor_name_has_content_hash(name: str) -> bool:
     """Hashed chunk and locale files can be cached forever; unhashed entry files cannot."""
     return bool(_VENDOR_HASH_RE.search(name or ""))
+
+
+@app.get("/tokens.css")
+async def serve_tokens() -> Response:
+    path = FRONTEND_DIR / "tokens.css"
+    if not path.is_file():
+        raise _bilingual_detail(404, "找不到前端資源", "The frontend asset was not found")
+    return FileResponse(path, media_type="text/css", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/vendor/{name:path}")
@@ -2426,9 +2244,7 @@ async def insert_markdown(request: Request, payload: MarkdownPayload) -> JSONRes
 # --------------------------------------------------------------------------
 # Module 6: the version history (snapshot timeline + restore)
 # --------------------------------------------------------------------------
-SNAPSHOT_NAME_RE = __import__("re").compile(
-    r"^board_\d{8}_\d{6}(?:_\d+(?:_\d+)?)?\.json$"
-)
+SNAPSHOT_NAME_RE = snapshots.SNAPSHOT_NAME_RE
 
 
 def _known_revision_floor(*candidates: Optional[int]) -> int:

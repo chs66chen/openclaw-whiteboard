@@ -89,6 +89,8 @@
 | `data/canvas_output.html` | 成品輸出（白板轉互動網頁） |
 | `data/snapshots/` | 每次寫入的快照（上限 20 份，超出移入 `.trash/`） |
 | `data/task_done.json` | 任務完成標記（queue 釋放依據） |
+| `data/files.json` | 圖片索引（id / mimeType / created / size） |
+| `data/files/` | 每張圖片一個檔，內容是 dataURL |
 
 ## 6. AI 協作佇列
 
