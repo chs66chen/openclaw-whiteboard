@@ -184,7 +184,7 @@
 套用方式：
 
 - `frontend/board.html` 以 `<link rel="stylesheet" href="/tokens.css">` 載入，刪除重複的 `:root` 定義。頁內寫死的 `#fff`、`#f1f3f5`、`#f0f7ff`、`#f8f9fa` 改為對應 token。`.comment-pin` 與 `.peer-name` 的 `color: #fff`、`.comment-pin` 的 `border: 2px solid #fff`、`.peer-name:hover` 的 `outline` 改為 `var(--accent-ink)` 或 `var(--surface)`。`.btn.primary:hover` 的 `#1864ab` 留作白板專用的按下／滑過色。便利貼黃 `#fff3bf` 這類元件色可留在原處。
-- `/canvas` 的 CSP 維持不變：`style-src 'unsafe-inline'`，且 sandbox 不開 `allow-same-origin`。因此成品頁**不得**改連 `/tokens.css`。`scripts/wb_build_canvas.py` 建置時讀取 `frontend/tokens.css`，把內容內嵌進 `canvas_template.html` 的 `<style>`，佔位符為 `{{SHARED_TOKENS_CSS}}`，放在深色覆寫之前。成品頁淺色值改吃這份內嵌色票，`--accent` 從 `#1a63c9` 改為 `#1971c2`。範本只保留成品頁專用 token（`--surface-2`、`--radius`、`--shadow`）以及既有的 `prefers-color-scheme: dark` 覆寫。`tests/test_i18n.py` 的 `fake_repo` 複製清單加入 `frontend/tokens.css`。
+- `/canvas` 的 CSP 維持不變：`style-src 'unsafe-inline'`，且 sandbox 不開 `allow-same-origin`。因此成品頁**不得**改連 `/tokens.css`。`scripts/wb_build_canvas.py` 建置時讀取 `frontend/tokens.css`，把內容內嵌進 `canvas_template.html` 的 `<style>`，佔位符為 `{{SHARED_TOKENS_CSS}}`，放在深色覆寫之前。成品頁淺色值改吃這份內嵌色票，`--accent` 從 `#1a63c9` 改為 `#1971c2`。範本只保留成品頁專用 token（`--surface-2`、`--radius`、`--shadow`）以及既有的 `prefers-color-scheme: dark` 覆寫。`tests/test_i18n.py` 的 `fake_repo` 先建立 `frontend/` 目錄，再把 `frontend/tokens.css` 加入複製清單。
 - `server.py` 的 `TOKEN_PAGE` 改連 `/tokens.css`，按鈕、背景與說明文字改用 token；`<p style="color:#495057">` 改為 `var(--muted)`。
 - `tests/test_i18n_render.py` 的 `BoardSession._route()` 對 `/tokens.css` 回傳 `frontend/tokens.css`，`Content-Type` 為 `text/css; charset=utf-8`。
 
