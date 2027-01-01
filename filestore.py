@@ -19,6 +19,7 @@ A note about the capacity computation:
 """
 from __future__ import annotations
 
+import hashlib
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -42,38 +43,92 @@ def _resolve(path: Optional[Path] = None) -> Path:
     return Path(path) if path is not None else FILES_FILE
 
 
-def _read(path: Optional[Path] = None) -> Dict[str, Any]:
-    target = _resolve(path)
-    data = boardio.read_json(target, {})
+def blob_dir(index_path: Path) -> Path:
+    return Path(index_path).with_suffix("")
+
+
+def blob_path(index_path: Path, file_id: str) -> Path:
+    digest = hashlib.sha256(str(file_id).encode("utf-8")).hexdigest()
+    return blob_dir(index_path) / digest
+
+
+def _load_index(path: Path) -> Dict[str, Any]:
+    data = boardio.read_json(path, {})
     files = data.get("files") if isinstance(data, dict) else None
     return files if isinstance(files, dict) else {}
 
 
-def _write(files: Dict[str, Any], path: Optional[Path] = None) -> None:
-    target = _resolve(path)
+def _write_index(files: Dict[str, Any], path: Path) -> None:
     boardio.write_json_atomic(
-        target, {"files": files, "updated_at": boardio.now_iso()}
+        path, {"files": files, "updated_at": boardio.now_iso()}
     )
 
 
+def _entry(meta: Dict[str, Any], file_id: str) -> Dict[str, Any]:
+    return {
+        "id": meta.get("id") or file_id,
+        "mimeType": meta.get("mimeType") or "image/png",
+        "created": meta.get("created") or 0,
+    }
+
+
+def _meta_size(meta: Dict[str, Any]) -> int:
+    size = meta.get("size")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        return 0
+    return size
+
+
 def _size(files: Dict[str, Any]) -> int:
-    total = 0
-    for meta in files.values():
-        if isinstance(meta, dict):
-            total += len(meta.get("dataURL") or "")
-    return total
+    return sum(
+        _meta_size(meta) for meta in files.values() if isinstance(meta, dict)
+    )
+
+
+def _inline_data_url(meta: Any) -> str:
+    data_url = meta.get("dataURL") if isinstance(meta, dict) else None
+    return data_url if isinstance(data_url, str) else ""
+
+
+def _ensure_index_locked(path: Path) -> Dict[str, Any]:
+    files = _load_index(path)
+    if not any(_inline_data_url(meta) for meta in files.values()):
+        return files
+    index: Dict[str, Any] = {}
+    for file_id, meta in files.items():
+        if not isinstance(meta, dict):
+            continue
+        data_url = _inline_data_url(meta)
+        if data_url:
+            boardio.write_text_atomic(blob_path(path, file_id), data_url)
+            size = len(data_url)
+        else:
+            size = _meta_size(meta)
+        index[file_id] = {**_entry(meta, file_id), "size": size}
+    _write_index(index, path)
+    return index
 
 
 def read_files(ids: Any = None, path: Optional[Path] = None) -> Dict[str, Any]:
-    """Read the file store; when the ids are given, only the referenced ones
-    are returned."""
+    """Read the file store with every dataURL loaded from its blob; when the
+    ids are given, only those blobs are read. An id whose blob is missing is
+    left out instead of failing the whole read."""
     target = _resolve(path)
+    wanted = None if ids is None else set(ids)
+    out: Dict[str, Any] = {}
     with boardio.file_lock(target):
-        files = _read(target)
-    if ids is None:
-        return files
-    wanted = set(ids)
-    return {k: v for k, v in files.items() if k in wanted}
+        for file_id, meta in _ensure_index_locked(target).items():
+            if not isinstance(meta, dict):
+                continue
+            if wanted is not None and file_id not in wanted:
+                continue
+            blob = blob_path(target, file_id)
+            try:
+                data_url = blob.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            out[file_id] = {**_entry(meta, file_id), "dataURL": data_url}
+    return out
 
 
 def merge_files(
@@ -93,7 +148,7 @@ def merge_files(
     updated = 0
     errors: List[Dict[str, str]] = []
     with boardio.file_lock(target):
-        files = _read(target)
+        files = _ensure_index_locked(target)
         # The base of the total: all the existing files are counted in
         # (counting only the new ones would make the limit useless)
         total = _size(files)
@@ -125,7 +180,7 @@ def merge_files(
             existing = files.get(file_id)
             old_size = 0
             if isinstance(existing, dict):
-                old_size = len(existing.get("dataURL") or "")
+                old_size = _meta_size(existing)
             if total - old_size + size > MAX_TOTAL_BYTES:
                 errors.append(
                     {
@@ -137,18 +192,15 @@ def merge_files(
                     }
                 )
                 break
+            boardio.write_text_atomic(blob_path(target, file_id), data_url)
             total = total - old_size + size
             if existing:
                 updated += 1
             else:
                 added += 1
-            files[file_id] = {
-                "id": meta.get("id") or file_id,
-                "mimeType": meta.get("mimeType") or "image/png",
-                "dataURL": data_url,
-                "created": meta.get("created") or 0,
-            }
-        _write(files, target)
+            files[file_id] = {**_entry(meta, file_id), "size": size}
+        if added or updated:
+            _write_index(files, target)
     return added, updated, errors
 
 
@@ -170,7 +222,7 @@ def prune_unreferenced(
     wanted = set(referenced_ids or [])
     removed = 0
     with boardio.file_lock(target):
-        files = _read(target)
+        files = _ensure_index_locked(target)
         if _size(files) <= threshold_bytes:
             return 0
         now = time.time()
@@ -203,5 +255,7 @@ def prune_unreferenced(
             files.pop(key, None)
             removed += 1
         if removed:
-            _write(files, target)
+            _write_index(files, target)
+            for key in stale:
+                blob_path(target, key).unlink(missing_ok=True)
     return removed

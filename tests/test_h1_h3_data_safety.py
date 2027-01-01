@@ -33,6 +33,8 @@ import blocks  # noqa: E402
 import boardio  # noqa: E402
 import elements  # noqa: E402
 import server  # noqa: E402
+import snapshots  # noqa: E402
+import topology  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 AUTH = {"Authorization": "Bearer unit-test-token"}
@@ -53,6 +55,10 @@ def _patch_paths(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(server, "JOB_STATE_FILE", tmp_path / "job_state.json")
     monkeypatch.setattr(server, "TASK_DONE_FILE", tmp_path / "task_done.json")
     monkeypatch.setattr(server, "FRONTEND_DIR", PROJECT / "frontend")
+    monkeypatch.setattr(boardio, "BOARD_STATE_FILE", tmp_path / "board_state.json")
+    monkeypatch.setattr(snapshots, "SNAPSHOTS_DIR", snaps)
+    monkeypatch.setattr(snapshots, "TRASH_DIR", trash)
+    monkeypatch.setattr(topology, "BOARD_TOPOLOGY_FILE", tmp_path / "board_topology.json")
     server.board_store = server.BoardStore()
 
 

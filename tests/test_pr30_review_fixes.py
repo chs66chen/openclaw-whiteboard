@@ -221,9 +221,6 @@ def test_prune_keeps_a_file_without_a_created_field(tmp_path, monkeypatch):
     import filestore
 
     path = tmp_path / "files.json"
-    # The store's own envelope, as `_read` expects it: a top-level file map is
-    # read as empty, so the prune returns before the age check and the test
-    # would pass even without the guard.
     payload = {
         "files": {
             "img1": {
@@ -240,7 +237,7 @@ def test_prune_keeps_a_file_without_a_created_field(tmp_path, monkeypatch):
         [], path=path, threshold_bytes=1, min_age_seconds=3600
     )
     assert removed == 0, "a file of an unknown age must not be pruned"
-    assert "img1" in json.loads(path.read_text(encoding="utf-8"))["files"]
+    assert "img1" in filestore.read_files(path=path)
 
 
 def test_prune_removes_an_old_unreferenced_file(tmp_path):
@@ -265,6 +262,7 @@ def test_prune_removes_an_old_unreferenced_file(tmp_path):
         [], path=path, threshold_bytes=1, min_age_seconds=3600
     )
     assert removed == 1, "an old, unreferenced file is pruned"
+    assert "old" not in filestore.read_files(path=path)
     assert "old" not in json.loads(path.read_text(encoding="utf-8"))["files"]
 
 

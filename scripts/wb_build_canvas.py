@@ -720,8 +720,15 @@ def main() -> int:
         )
 
     template = TEMPLATE.read_text(encoding="utf-8")
+    tokens_path = BASE / "frontend" / "tokens.css"
+    if not tokens_path.is_file():
+        print("MISSING_TOKENS", tokens_path,
+              "(找不到共用色票 / shared tokens file missing)")
+        return 2
+    shared_tokens = tokens_path.read_text(encoding="utf-8")
     now = datetime.now(TZ)
     replacements = {
+        "{{SHARED_TOKENS_CSS}}": shared_tokens,
         "{{HTML_LANG}}": t["html_lang"],
         "{{PAGE_TITLE}}": t["page_title"],
         "{{SKIP_LINK}}": t["skip_link"],

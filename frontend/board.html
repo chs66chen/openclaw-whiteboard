@@ -10,24 +10,17 @@
 <script src="/vendor/react-dom.production.min.js"></script>
 <script>window.EXCALIDRAW_ASSET_PATH = "/vendor/";</script>
 <script src="/vendor/excalidraw.production.min.js"></script>
+<link rel="stylesheet" href="/tokens.css" />
 <style>
 :root {
   --bar-h: 3.75rem;
-  --surface: #ffffff;
-  --line: #dee2e6;
-  --text: #1e1e1e;
-  --muted: #495057;
-  --accent: #1971c2;
-  --danger: #c92a2a;
-  --ok: #2f9e44;
-  --warn: #f08c00;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body {
   font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif;
   color: var(--text);
-  background: #f8f9fa;
+  background: var(--bg);
   overflow-wrap: break-word;
 }
 #root { height: 100%; }
@@ -86,9 +79,9 @@ body {
   border-radius: 8px;
   cursor: pointer;
 }
-.btn:hover { background: #f1f3f5; }
+.btn:hover { background: var(--hover); }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { background: #1864ab; }
 .btn.ghost { background: transparent; }
 .btn.danger { color: var(--danger); }
@@ -112,7 +105,7 @@ body {
   font: inherit; font-size: .85rem; text-align: start;
   background: none; border: 0; border-radius: 6px; cursor: pointer;
 }
-#more-menu li button:hover { background: #f1f3f5; }
+#more-menu li button:hover { background: var(--hover); }
 
 /* Bottom command bar: a page area (not an overlay), always interactive */
 .composer {
@@ -149,7 +142,7 @@ body {
   display: flex; align-items: center; gap: .5rem;
   inline-size: 100%; max-inline-size: 56rem; margin-inline: auto;
   padding: .3rem .5rem; border-radius: 8px;
-  background: #f1f3f5; font-size: .78rem; color: var(--muted);
+  background: var(--hover); font-size: .78rem; color: var(--muted);
 }
 
 /* Conflict notice */
@@ -224,7 +217,7 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
   color: var(--muted); background: none; border: 0;
   border-block-end: 2px solid transparent; cursor: pointer;
 }
-.dock-tab:hover { color: var(--text); background: #f1f3f5; }
+.dock-tab:hover { color: var(--text); background: var(--hover); }
 .dock-tab[aria-selected="true"] { color: var(--accent); border-block-end-color: var(--accent); }
 .dock-body { flex: 1 1 auto; overflow-y: auto; padding: .6rem; }
 .dock-section { margin-block-end: 1rem; }
@@ -238,7 +231,7 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 .dock-input {
   inline-size: 100%; min-block-size: 26px; padding: .3rem .45rem;
   font: inherit; font-size: .8rem;
-  border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text);
 }
 .dock-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dock-textarea { min-block-size: 64px; resize: vertical; }
@@ -249,9 +242,9 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
   display: flex; flex-direction: column; gap: .15rem;
   padding: .5rem; text-align: start;
   border: 1px solid var(--line); border-radius: 8px;
-  background: #fff; cursor: pointer; font: inherit;
+  background: var(--surface); cursor: pointer; font: inherit;
 }
-.tpl-card:hover { border-color: var(--accent); background: #f0f7ff; }
+.tpl-card:hover { border-color: var(--accent); background: var(--accent-soft); }
 .tpl-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tpl-emoji { font-size: 1.15rem; }
 .tpl-name { font-size: .8rem; font-weight: 700; color: var(--text); }
@@ -260,7 +253,7 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 /* Version timeline */
 .snap-item {
   display: flex; align-items: center; gap: .4rem;
-  padding: .4rem .1rem; border-block-end: 1px solid #f1f3f5;
+  padding: .4rem .1rem; border-block-end: 1px solid var(--hover);
   font-size: .76rem;
 }
 .snap-meta { flex: 1 1 auto; min-inline-size: 0; }
@@ -270,9 +263,9 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 /* Discussion threads */
 .thread {
   padding: .5rem; margin-block-end: .45rem;
-  border: 1px solid var(--line); border-radius: 8px; background: #fff;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
 }
-.thread.resolved { opacity: .62; background: #f8f9fa; }
+.thread.resolved { opacity: .62; background: var(--bg); }
 .thread-head { display: flex; align-items: baseline; gap: .35rem; }
 .thread-title { font-size: .82rem; font-weight: 700; flex: 1 1 auto; }
 .thread-body { margin: .25rem 0; font-size: .78rem; white-space: pre-wrap; }
@@ -285,12 +278,12 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 .reactions { display: flex; flex-wrap: wrap; gap: .2rem; margin-block: .3rem; }
 .react-btn {
   padding: .1rem .35rem; font-size: .72rem;
-  border: 1px solid var(--line); border-radius: 999px; background: #fff; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); cursor: pointer;
 }
 .react-btn:hover { border-color: var(--accent); }
 .react-btn.on { background: #fff3bf; border-color: #f08c00; }
 .vote-row { display: flex; flex-wrap: wrap; gap: .25rem; margin-block: .3rem; }
-.vote-btn { padding: .2rem .45rem; font-size: .74rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+.vote-btn { padding: .2rem .45rem; font-size: .74rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
 .vote-btn:hover { border-color: var(--accent); }
 .timer-pill {
   display: inline-flex; align-items: center; gap: .25rem;
@@ -308,8 +301,8 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
   position: absolute; transform: translate(-50%, -50%);
   inline-size: 22px; block-size: 22px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  font-size: .7rem; font-weight: 700; color: #fff;
-  background: var(--accent); border: 2px solid #fff;
+  font-size: .7rem; font-weight: 700; color: var(--accent-ink);
+  background: var(--accent); border: 2px solid var(--surface);
   box-shadow: 0 2px 6px rgba(0,0,0,.25);
   pointer-events: auto; cursor: pointer;
 }
@@ -320,12 +313,12 @@ html { scroll-padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0p
 .peer-name {
   position: absolute; inset-block-start: 16px; inset-inline-start: 12px;
   padding: .05rem .35rem; border-radius: 4px;
-  font-size: .68rem; color: #fff; white-space: nowrap;
+  font-size: .68rem; color: var(--accent-ink); white-space: nowrap;
   /* pointer-events is inherited: the overlay is none, so it must be explicitly enabled here,
      otherwise "click a user name to follow their viewport" would never receive events. */
   pointer-events: auto; cursor: pointer;
 }
-.peer-name:hover { outline: 2px solid #fff; }
+.peer-name:hover { outline: 2px solid var(--surface); }
 
 /* Minimap (Excalidraw 0.17 has no such feature; custom-built) */
 .minimap {

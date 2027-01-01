@@ -582,6 +582,17 @@ class BoardSession:
         if url.startswith(BOARD_URL):
             route.fulfill(status=200, content_type="text/html; charset=utf-8", body=self.html)
             return
+        if "/tokens.css" in url:
+            asset = PROJECT / "frontend" / "tokens.css"
+            if asset.is_file():
+                route.fulfill(
+                    status=200,
+                    content_type="text/css; charset=utf-8",
+                    body=asset.read_bytes(),
+                )
+                return
+            route.fulfill(status=404, body=b"missing")
+            return
         if "/vendor/" in url:
             rel = url.split("/vendor/", 1)[-1].split("?", 1)[0]
             asset = (VENDOR_DIR / rel).resolve()

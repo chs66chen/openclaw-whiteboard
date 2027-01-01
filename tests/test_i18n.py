@@ -896,13 +896,18 @@ def test_a_markdown_heading_is_not_mistaken_for_a_section_title():
     assert builder.section_title(section, elements, english, "en") == "Strengths"
 
 
-def test_the_english_deliverable_keeps_the_markdown_text_verbatim(tmp_path):
+def test_the_english_deliverable_keeps_the_markdown_text_verbatim(tmp_path, monkeypatch):
     """The end to end check: the English deliverable keeps the text of the
     Markdown block verbatim and translates the template defaults."""
     import json
     import subprocess
 
     from scripts import wb_board  # noqa: E402
+
+    server = _import_server()
+    import topology
+    monkeypatch.setattr(server, "BOARD_TOPOLOGY_FILE", tmp_path / "board_topology.json")
+    monkeypatch.setattr(topology, "BOARD_TOPOLOGY_FILE", tmp_path / "board_topology.json")
 
     markdown = templates.markdown_to_elements("# 使用者標題\n卡片 1", 10, 10, 300)
     swot = templates.build_template("swot", 0, 0)
@@ -1371,8 +1376,10 @@ def test_checker_catches_a_template_default_without_an_english_twin(tmp_path, mo
     # gap on its own).
     fake = tmp_path / "fake_repo"
     (fake / "scripts").mkdir(parents=True)
+    (fake / "frontend").mkdir(parents=True, exist_ok=True)
     for name in ("scripts/wb_build_canvas.py", "scripts/wb_check_canvas.py",
-                 "scripts/canvas_template.html", "templates.py", "elements.py"):
+                 "scripts/canvas_template.html", "templates.py", "elements.py",
+                 "frontend/tokens.css"):
         shutil.copy(PROJECT / name, fake / name)
     builder = (fake / "scripts" / "wb_build_canvas.py").read_text(encoding="utf-8")
     assert '    "優勢": "Strengths",\n' in builder
@@ -1483,21 +1490,18 @@ def test_checker_rejects_a_broken_board_state(tmp_path):
     assert "board_state_error" in r2.stdout
 
 
-def test_the_offline_scripts_document_the_missing_title_claim_pass():
-    """The two scripts that rebuild the topology without the production title
-    claim have to say so: a reader must not assume that they behave exactly
-    like server.rebuild_topology."""
-    import ast
+def test_wb_board_rebuild_claims_a_free_text_section_title(tmp_path, monkeypatch):
+    import topology
+    from scripts import wb_board
 
-    phrases = []
-    for script in ("scripts/wb_board.py", "scripts/wb_add_e2e_section.py"):
-        source = (PROJECT / script).read_text(encoding="utf-8")
-        doc = ast.get_docstring(ast.parse(source)) or ""
-        doc = " ".join(doc.split())
-        assert "free-text section title claim pass" in doc, (script, doc)
-        phrases.append(doc)
-    for doc in phrases:
-        assert "the rules are identical" not in doc, doc
-    # The claim pass itself only exists in the production pipeline.
-    server_source = (PROJECT / "server.py").read_text(encoding="utf-8")
-    assert "free_text" in server_source
+    monkeypatch.setattr(topology, "BOARD_TOPOLOGY_FILE", tmp_path / "board_topology.json")
+    state = {
+        "revision": 1,
+        "elements": [
+            {"id": "sec", "type": "rectangle", "x": 0, "y": 0, "width": 600, "height": 400},
+            {"id": "title", "type": "text", "x": 10, "y": 10, "text": "分區A"},
+        ],
+    }
+    topo = wb_board.rebuild_topology(state, [])
+    assert topo["sections"][0]["title"] == "分區A"
+    assert (tmp_path / "board_topology.json").exists()

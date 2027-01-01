@@ -1,0 +1,15 @@
+:root {
+  --bg: #f8f9fa;
+  --surface: #ffffff;
+  --line: #dee2e6;
+  --border: #dee2e6;
+  --text: #1e1e1e;
+  --muted: #495057;
+  --accent: #1971c2;
+  --accent-ink: #ffffff;
+  --accent-soft: #f0f7ff;
+  --danger: #c92a2a;
+  --ok: #2f9e44;
+  --warn: #f08c00;
+  --hover: #f1f3f5;
+}

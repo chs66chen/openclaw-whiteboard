@@ -195,7 +195,8 @@ Import semantics (**add only, never overwrite**):
   overlap
 - A damaged or oversized file is rejected (400 / 413), the canvas is not affected
 
-The image files live in the server side file store (`data/files.json`), they are still there after a
+The image files live in the server side file store (`data/files.json` is the
+index, `data/files/` holds one file per image). They are still there after a
 page reload; they are exported along with everything else (the `files` top-level field).
 
 If you need to do this programmatically, use the endpoints:

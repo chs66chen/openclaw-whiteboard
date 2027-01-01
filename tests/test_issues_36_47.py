@@ -32,6 +32,8 @@ import discussions  # noqa: E402
 import elements  # noqa: E402
 import filestore  # noqa: E402
 import server  # noqa: E402
+import snapshots  # noqa: E402
+import topology  # noqa: E402
 import webcards  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -56,6 +58,9 @@ def _patch_board(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "FRONTEND_DIR", PROJECT / "frontend")
     monkeypatch.setattr(discussions, "DISCUSSIONS_FILE", tmp_path / "discussions.json")
     monkeypatch.setattr(boardio, "BOARD_STATE_FILE", tmp_path / "board_state.json")
+    monkeypatch.setattr(snapshots, "SNAPSHOTS_DIR", snaps)
+    monkeypatch.setattr(snapshots, "TRASH_DIR", trash)
+    monkeypatch.setattr(topology, "BOARD_TOPOLOGY_FILE", tmp_path / "board_topology.json")
     server.board_store = server.BoardStore()
     server.init_default_files()
     server.QUEUE.clear()
@@ -373,6 +378,8 @@ def test_filestore_roundtrip_keeps_files_json_readable(tmp_path):
     )
     files = filestore.read_files(path=path)
     assert set(files) == {"f1", "f2"}
+    index = json.loads(path.read_text(encoding="utf-8"))
+    assert "dataURL" not in index["files"]["f1"]
 
 
 # ---------------------------------------------------------------------------
@@ -707,6 +714,7 @@ def test_protected_routes_are_enumerated(monkeypatch, tmp_path):
     public = {
         "/api/health",
         "/vendor/{name:path}",
+        "/tokens.css",
         "/board",
         "/canvas",
         "/openapi.json",
